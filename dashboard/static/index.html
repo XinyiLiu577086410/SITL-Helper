@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hid-as-rx · INAV SITL 控制台</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">✈</div>
+    <div>
+      <h1>hid-as-rx 控制台</h1>
+      <p class="sub">HID 手柄 → MSP 接收机 · INAV SITL · X-Plane 11 HITL</p>
+    </div>
+  </div>
+  <div class="top-actions">
+    <span id="global-pill" class="pill pill-off">检查中…</span>
+    <button class="btn btn-go"    data-action="start"   data-component="all">启动全部</button>
+    <button class="btn"           data-action="restart" data-component="all">重启</button>
+    <button class="btn btn-danger" data-action="stop"   data-component="all">停止全部</button>
+  </div>
+</header>
+
+<main>
+  <!-- ===================== 架构图 ===================== -->
+  <section class="card diagram-card">
+    <div class="card-title">
+      <h2>系统架构 · 实时状态</h2>
+      <span class="hint">布局参考 docs/architecture.png，连线随 TCP 连接状态点亮</span>
+    </div>
+    <svg id="arch" viewBox="0 0 1160 620" role="img" aria-label="系统架构图">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5"
+                markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" class="arrow-head"/>
+        </marker>
+      </defs>
+
+      <!-- ===== edges ===== -->
+      <!-- SITL box: x 516-782, y 118-510; UART row centers: 233/301/369/437 -->
+      <g class="edges">
+        <line id="edge-hid" x1="212" y1="300" x2="262" y2="300" class="edge"/>
+        <line id="edge-5762" x1="452" y1="300" x2="516" y2="369" class="edge"
+              marker-end="url(#arrow)"/>
+        <line id="edge-5760" x1="876" y1="110" x2="782" y2="233" class="edge"
+              marker-end="url(#arrow)"/>
+        <line id="edge-5761" x1="876" y1="264" x2="782" y2="301" class="edge"
+              marker-end="url(#arrow)"/>
+        <line id="edge-xplane" x1="998" y1="312" x2="998" y2="338" class="edge"
+              marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+        <line id="edge-5763" x1="782" y1="437" x2="876" y2="550" class="edge"
+              marker-end="url(#arrow)"/>
+      </g>
+      <g class="edge-labels">
+        <text x="237" y="290" class="edge-label">USB HID</text>
+        <text x="490" y="352" class="edge-label">5762</text>
+        <text x="824" y="162" class="edge-label">5760 · MSP</text>
+        <text x="824" y="276" class="edge-label">5761</text>
+        <text x="1008" y="328" class="edge-label">XPLM</text>
+        <text x="836" y="506" class="edge-label">5763 · DisplayPort</text>
+      </g>
+
+      <!-- ===== HID controller ===== -->
+      <g id="node-hid" class="node node-off">
+        <rect x="42" y="242" width="170" height="116" rx="14"/>
+        <text x="127" y="282" class="node-title">HID 控制器</text>
+        <text x="127" y="306" class="node-sub">遥控器 / 手柄 / 键盘</text>
+        <text x="127" y="330" class="node-sub" id="hid-detail">CH1-4 摇杆 · 旋钮 · 开关</text>
+      </g>
+
+      <!-- ===== bridge ===== -->
+      <g id="node-bridge" class="node node-off">
+        <rect x="262" y="242" width="190" height="116" rx="14"/>
+        <text x="357" y="278" class="node-title">hid2msp.py</text>
+        <text x="357" y="300" class="node-sub">HID/键盘 → MSP 接收机</text>
+        <text x="357" y="324" class="node-mono" id="bridge-state">stopped</text>
+        <text x="357" y="346" class="node-sub" id="bridge-target">127.0.0.1:5762</text>
+      </g>
+
+      <!-- ===== SITL ===== -->
+      <g id="node-sitl" class="node node-off">
+        <rect x="516" y="118" width="266" height="392" rx="16"/>
+        <text x="649" y="158" class="node-title node-title-lg">INAV SITL</text>
+        <text x="649" y="180" class="node-sub" id="sitl-sub">飞控逻辑 · 接收机→混控→PID</text>
+        <g class="uart" id="uart-5760">
+          <rect x="534" y="204" width="230" height="58" rx="10"/>
+          <circle class="uart-dot" cx="556" cy="233" r="6"/>
+          <text x="574" y="228" class="uart-name">UART1 · :5760</text>
+          <text x="574" y="248" class="uart-desc">Configurator</text>
+          <text x="752" y="238" class="uart-badge" text-anchor="end">—</text>
+        </g>
+        <g class="uart" id="uart-5761">
+          <rect x="534" y="272" width="230" height="58" rx="10"/>
+          <circle class="uart-dot" cx="556" cy="301" r="6"/>
+          <text x="574" y="296" class="uart-name">UART2 · :5761</text>
+          <text x="574" y="316" class="uart-desc">HITL 插件</text>
+          <text x="752" y="306" class="uart-badge" text-anchor="end">—</text>
+        </g>
+        <g class="uart" id="uart-5762">
+          <rect x="534" y="340" width="230" height="58" rx="10"/>
+          <circle class="uart-dot" cx="556" cy="369" r="6"/>
+          <text x="574" y="364" class="uart-name">UART3 · :5762</text>
+          <text x="574" y="384" class="uart-desc">RC 手柄桥</text>
+          <text x="752" y="374" class="uart-badge" text-anchor="end">—</text>
+        </g>
+        <g class="uart" id="uart-5763">
+          <rect x="534" y="408" width="230" height="58" rx="10"/>
+          <circle class="uart-dot" cx="556" cy="437" r="6"/>
+          <text x="574" y="432" class="uart-name">UART4 · :5763</text>
+          <text x="574" y="452" class="uart-desc">MSP DisplayPort</text>
+          <text x="752" y="442" class="uart-badge" text-anchor="end">—</text>
+        </g>
+        <text x="649" y="492" class="node-mono" id="sitl-state">stopped</text>
+      </g>
+
+      <!-- ===== Configurator ===== -->
+      <g id="node-configurator" class="node node-off">
+        <rect x="876" y="62" width="244" height="96" rx="14"/>
+        <text x="998" y="100" class="node-title">INAV Configurator</text>
+        <text x="998" y="124" class="node-sub">配置 / CLI / Receiver</text>
+        <text x="998" y="146" class="node-mono" id="conf-state">未连接</text>
+      </g>
+
+      <!-- ===== HITL plugin ===== -->
+      <g id="node-hitl" class="node node-off">
+        <rect x="876" y="216" width="244" height="96" rx="14"/>
+        <text x="998" y="252" class="node-title">INAV HITL 插件</text>
+        <text x="998" y="276" class="node-sub" id="hitl-sub">win.xpl · 传感器+控制+OSD</text>
+        <text x="998" y="298" class="node-mono" id="hitl-state">link: —</text>
+      </g>
+
+      <!-- ===== X-Plane ===== -->
+      <g id="node-xplane" class="node node-off">
+        <rect x="876" y="338" width="244" height="120" rx="14"/>
+        <text x="998" y="376" class="node-title">X-Plane 11</text>
+        <text x="998" y="400" class="node-sub">INAV Surfwing · 物理+渲染</text>
+        <text x="998" y="424" class="node-mono" id="xplane-state">not running</text>
+        <text x="998" y="446" class="node-sub">外部进程 · 不受 hidctl 管理</text>
+      </g>
+
+      <!-- ===== OSD ===== -->
+      <g id="node-osd" class="node node-off">
+        <rect x="876" y="512" width="244" height="76" rx="14"/>
+        <text x="998" y="544" class="node-title">OSD 显示端口</text>
+        <text x="998" y="568" class="node-sub">UART4 画布 · 经 5761 绘制</text>
+      </g>
+    </svg>
+  </section>
+
+  <!-- ===================== 状态卡片 ===================== -->
+  <section class="cards">
+    <div class="card stat" id="card-sitl">
+      <div class="stat-head"><span class="dot dot-off"></span><h3>INAV SITL</h3></div>
+      <div class="stat-body" id="stat-sitl">—</div>
+      <div class="stat-actions">
+        <button class="btn btn-sm" data-action="start" data-component="sitl">启动</button>
+        <button class="btn btn-sm" data-action="restart" data-component="sitl">重启</button>
+        <button class="btn btn-sm btn-danger" data-action="stop" data-component="sitl">停止</button>
+      </div>
+    </div>
+    <div class="card stat" id="card-bridge">
+      <div class="stat-head"><span class="dot dot-off"></span><h3>手柄桥 hid2msp</h3></div>
+      <div class="stat-body" id="stat-bridge">—</div>
+      <div class="stat-actions">
+        <button class="btn btn-sm" data-action="start" data-component="bridge">启动</button>
+        <button class="btn btn-sm" data-action="restart" data-component="bridge">重启</button>
+        <button class="btn btn-sm btn-danger" data-action="stop" data-component="bridge">停止</button>
+      </div>
+    </div>
+    <div class="card stat" id="card-xplane">
+      <div class="stat-head"><span class="dot dot-off"></span><h3>X-Plane（外部）</h3></div>
+      <div class="stat-body" id="stat-xplane">—</div>
+    </div>
+    <div class="card stat" id="card-hitl">
+      <div class="stat-head"><span class="dot dot-off"></span><h3>HITL 插件（外部）</h3></div>
+      <div class="stat-body" id="stat-hitl">—</div>
+    </div>
+    <div class="card stat" id="card-eeprom">
+      <div class="stat-head"><span class="dot dot-off"></span><h3>EEPROM</h3></div>
+      <div class="stat-body" id="stat-eeprom">—</div>
+    </div>
+  </section>
+
+  <!-- ===================== 通道 / 模式 ===================== -->
+  <section class="grid-2">
+    <div class="card">
+      <div class="card-title"><h2>通道映射</h2><span class="hint" id="config-path"></span></div>
+      <table class="tbl" id="channel-table">
+        <thead><tr><th>通道</th><th>功能</th><th>来源</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="card">
+      <div class="card-title"><h2>六段模式 · CH8</h2><span class="hint">旋钮档位 → 飞行模式</span></div>
+      <table class="tbl" id="mode-table">
+        <thead><tr><th>档位</th><th>PWM</th><th>模式</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div class="kbd-box">
+        <h3>键盘控制</h3>
+        <div id="kbd-info" class="kbd-info">—</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== 日志 / 自检 / 备份 ===================== -->
+  <section class="card">
+    <div class="tabs">
+      <button class="tab active" data-tab="logs">日志</button>
+      <button class="tab" data-tab="settings">设置</button>
+      <button class="tab" data-tab="doctor">自检</button>
+      <button class="tab" data-tab="backups">EEPROM 备份</button>
+    </div>
+
+    <div class="tab-pane hidden" id="pane-settings">
+      <div class="settings-grid">
+        <div class="settings-box">
+          <h3>通道反向</h3>
+          <p class="hint">某个通道方向反了时，翻转它的 reverse 并自动重启 bridge（等价 hidctl invert N --restart）。</p>
+          <div class="settings-row">
+            <select id="invert-channel"></select>
+            <button class="btn btn-sm" id="invert-run">翻转并重启 bridge</button>
+          </div>
+        </div>
+        <div class="settings-box">
+          <h3>飞控配置</h3>
+          <p class="hint">校验 hid2msp 映射与键盘键位；或把 CLI 源文件写入 SITL eeprom（会重启 SITL）。</p>
+          <div class="settings-row">
+            <button class="btn btn-sm" id="config-check">校验配置</button>
+            <button class="btn btn-sm btn-danger" id="config-load">加载 CLI 到 eeprom</button>
+          </div>
+        </div>
+        <div class="settings-box">
+          <h3>EEPROM 备份 / 恢复</h3>
+          <p class="hint">备份当前 plane.bin 快照；恢复会停止组件、覆盖 eeprom 并重新启动（危险操作）。</p>
+          <div class="settings-row">
+            <input id="backup-label" type="text" placeholder="备份备注（可选）" maxlength="40">
+            <button class="btn btn-sm" id="backup-run">立即备份</button>
+          </div>
+          <div class="settings-row">
+            <select id="restore-select"></select>
+            <button class="btn btn-sm btn-danger" id="restore-run">恢复选中备份</button>
+          </div>
+        </div>
+      </div>
+      <pre class="log-view settings-out" id="settings-out">（设置操作输出）</pre>
+    </div>
+
+    <div class="tab-pane" id="pane-logs">
+      <div class="log-toolbar">
+        <div class="log-src">
+          <button class="chip active" data-src="bridge">bridge</button>
+          <button class="chip" data-src="sitl">sitl</button>
+          <button class="chip" data-src="hidctl">hidctl</button>
+        </div>
+        <label class="follow"><input type="checkbox" id="log-follow" checked> 跟随刷新</label>
+        <button class="btn btn-sm" id="log-refresh">刷新</button>
+      </div>
+      <pre class="log-view" id="log-view">（选择日志源）</pre>
+    </div>
+
+    <div class="tab-pane hidden" id="pane-doctor">
+      <div class="log-toolbar">
+        <span class="hint">运行 hidctl doctor，检查 SITL / X-Plane / 插件 / Python / 配置</span>
+        <button class="btn btn-sm" id="doctor-run">运行自检</button>
+      </div>
+      <ul class="doctor-list" id="doctor-list"><li class="hint">尚未运行</li></ul>
+    </div>
+
+    <div class="tab-pane hidden" id="pane-backups">
+      <div class="log-toolbar">
+        <span class="hint">config/runtime/backups 下的 eeprom 快照（恢复请用 hidctl restore）</span>
+        <button class="btn btn-sm" id="backups-refresh">刷新</button>
+      </div>
+      <table class="tbl" id="backup-table">
+        <thead><tr><th>时间</th><th>大小</th><th>文件</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast hidden"></div>
+<script src="app.js"></script>
+</body>
+</html>

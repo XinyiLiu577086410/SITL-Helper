@@ -256,6 +256,32 @@ hitl    installed v1.5.0  link: disconnected  (X-Plane plugin)
   版本从二进制里读；`link` 用 `netstat` 判断 5761 是否有 ESTABLISHED 连接；
 - 退出码：SITL 运行且 bridge 已连接为 `0`，否则 `1`。
 
+### 3.3 图形看板（Web dashboard）
+
+不想记命令时可以用图形看板，布局参考 `docs/architecture.png` 的架构图：
+
+```powershell
+python hidctl.py dashboard            # 或 cd dashboard && npm run dev
+# 打开 http://127.0.0.1:7100/
+```
+
+功能：
+
+- **实时架构图**：HID 控制器 → hid2msp → SITL（UART1–4）→ Configurator / HITL 插件 /
+  X-Plane / OSD，节点和连线随进程与 TCP 连接状态点亮（每 2.5 秒刷新）；
+- **组件控制**：启动 / 停止 / 重启 SITL、bridge 或全部，等价 `hidctl start|stop|restart`；
+- **状态卡片**：SITL、bridge、X-Plane、HITL 插件、eeprom 的运行状态、PID、版本、路径；
+- **设置**：通道反向（等价 `hidctl invert N --restart`）、`config check` /
+  `config load`、eeprom 备份与恢复（恢复需二次确认）；
+- **日志**：`sitl` / `bridge` / `hidctl` 三份日志的跟随查看；
+- **自检**：一键运行 `hidctl doctor` 并按 PASS/FAIL 展示；
+- **通道映射**：当前 `hid2msp_inav.json` 的 CH1–CH9 映射、六段模式表和键盘键位。
+
+看板本身不持有任何状态，所有信息来自 `hidctl status --json`、`logs\*.log`、
+`config\hid2msp_inav.json` 和 `netstat` 探测；后端是 `dashboard\server.py`
+（Python 标准库实现，无第三方依赖），前端是 `dashboard\static\` 下的原生 HTML/JS。
+只监听本机回环地址，不要暴露到局域网。
+
 ---
 
 ## 4. 通道定义

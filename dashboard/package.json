@@ -1,0 +1,9 @@
+{
+  "name": "hid-as-rx-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Web dashboard for hid-as-rx: INAV SITL + X-Plane 11 HITL control panel",
+  "scripts": {
+    "dev": "python server.py"
+  }
+}

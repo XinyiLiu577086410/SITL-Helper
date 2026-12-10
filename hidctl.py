@@ -183,6 +183,67 @@ def process_creation_time(pid: int) -> float | None:
         kernel32.CloseHandle(handle)
 
 
+class PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wintypes.DWORD),
+        ("cntUsage", wintypes.DWORD),
+        ("th32ProcessID", wintypes.DWORD),
+        ("th32DefaultHeapID", ctypes.c_size_t),
+        ("th32ModuleID", wintypes.DWORD),
+        ("cntThreads", wintypes.DWORD),
+        ("th32ParentProcessID", wintypes.DWORD),
+        ("pcPriClassBase", ctypes.c_long),
+        ("dwFlags", wintypes.DWORD),
+        ("szExeFile", ctypes.c_wchar * 260),
+    ]
+
+
+TH32CS_SNAPPROCESS = 0x00000002
+INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+kernel32.Process32FirstW.restype = wintypes.BOOL
+kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+kernel32.Process32NextW.restype = wintypes.BOOL
+
+
+def process_parents() -> dict[int, int]:
+    """pid -> parent pid for all processes (empty dict if the snapshot fails)."""
+    snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if not snapshot or snapshot == INVALID_HANDLE_VALUE:
+        return {}
+    parents: dict[int, int] = {}
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        ok = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while ok:
+            parents[int(entry.th32ProcessID)] = int(entry.th32ParentProcessID)
+            ok = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel32.CloseHandle(snapshot)
+    return parents
+
+
+def process_family(pid: int) -> set[int]:
+    """The pid itself plus all descendant pids (e.g. venv-shim children)."""
+    if pid <= 0:
+        return set()
+    children: dict[int, list[int]] = {}
+    for child, parent in process_parents().items():
+        children.setdefault(parent, []).append(child)
+    family = {pid}
+    stack = [pid]
+    while stack:
+        for kid in children.pop(stack.pop(), []):
+            if kid not in family:
+                family.add(kid)
+                stack.append(kid)
+    return family
+
+
 def pid_is_component(component: str, pid: int) -> bool:
     if not pid_exists(pid):
         return False
@@ -352,14 +413,19 @@ def _hidden_run(cmd: list[str], timeout: float = 8.0) -> str:
 
 
 def netstat_rows() -> list[tuple[str, str, str, int]] | None:
-    """Return (local, foreign, state, pid) rows, or None if netstat failed."""
+    """Return (local, foreign, state, pid) rows, or None if netstat failed.
+
+    SITL binds dual-stack ([::]:port) and clients may connect via ::1, which
+    only shows under -p tcpv6, so both address families are collected.
+    """
     output = _hidden_run(["netstat", "-ano", "-p", "tcp"])
+    output += _hidden_run(["netstat", "-ano", "-p", "tcpv6"])
     if not output:
         return None
     rows: list[tuple[str, str, str, int]] = []
     for line in output.splitlines():
         parts = line.split()
-        if len(parts) < 5 or parts[0].upper() != "TCP":
+        if len(parts) < 5 or parts[0].upper() not in ("TCP", "TCPV6"):
             continue
         try:
             rows.append((parts[1], parts[2], parts[3].upper(), int(parts[4])))
@@ -383,8 +449,11 @@ def bridge_connected(pid: int) -> bool | None:
     rows = netstat_rows()
     if rows is None:
         return None
+    # The bridge may be a child of the tracked pid when the Python launcher
+    # re-execs (uv/venv shims spawn the real interpreter as a subprocess).
+    family = process_family(pid)
     return any(
-        state == "ESTABLISHED" and row_pid == pid and foreign.endswith(":5762")
+        state == "ESTABLISHED" and row_pid in family and foreign.endswith(":5762")
         for _local, foreign, state, row_pid in rows
     )
 
@@ -416,10 +485,11 @@ def untracked_sitl(our_pid: int | None) -> list[int]:
 def untracked_bridge(our_pid: int | None) -> list[int]:
     """Python processes connected to 5762 that are not in run\\bridge.pid."""
     rows = netstat_rows() or []
+    ours = process_family(our_pid) if our_pid else set()
     pids = {
         row_pid
         for _local, foreign, state, row_pid in rows
-        if state == "ESTABLISHED" and foreign.endswith(":5762") and row_pid != our_pid
+        if state == "ESTABLISHED" and foreign.endswith(":5762") and row_pid not in ours
     }
     return sorted(
         pid for pid in pids if process_name(pid).lower().startswith("python")
@@ -448,6 +518,12 @@ def _sitl_candidates() -> list[Path]:
         value = os.environ.get(variable)
         if value:
             roots.append(Path(value))
+    if not roots:
+        # Some launchers strip ProgramFiles*; fall back to the standard locations.
+        # SystemDrive is "C:" (no backslash); Path("C:") / "x" is drive-relative.
+        drive = os.environ.get("SystemDrive", "C:").rstrip("\\/") + "\\"
+        roots.append(Path(drive) / "Program Files")
+        roots.append(Path(drive) / "Program Files (x86)")
     local = os.environ.get("LOCALAPPDATA")
     if local:
         roots.append(Path(local) / "Programs")
@@ -2375,6 +2451,20 @@ def acquire_lock() -> bool:
             return False
 
 
+def cmd_dashboard(host: str, port: int) -> int:
+    """Run the web dashboard server in the foreground."""
+    server = ROOT / "dashboard" / "server.py"
+    if not server.is_file():
+        err(f"dashboard server not found: {server}")
+        return 1
+    print(f"dashboard: http://{host}:{port}/  (Ctrl-C to stop)")
+    proc = subprocess.run(
+        [sys.executable, str(server), "--host", host, "--port", str(port)],
+        cwd=ROOT,
+    )
+    return proc.returncode
+
+
 def cmd_unlock(force: bool = False) -> int:
     lock = RUN / "hidctl.lock"
     if not lock.is_file():
@@ -2523,6 +2613,10 @@ def build_parser() -> argparse.ArgumentParser:
     unlock.add_argument("--force", action="store_true", help="remove even if the owner process is still alive")
 
     sub.add_parser("version")
+
+    dash = sub.add_parser("dashboard", help="launch the web dashboard (default http://127.0.0.1:7100)")
+    dash.add_argument("--host", default="127.0.0.1")
+    dash.add_argument("--port", type=int, default=7100)
     return parser
 
 
@@ -2596,6 +2690,8 @@ def main(argv: list[str] | None = None) -> int:
         if command == "version":
             print(f"hidctl {VERSION} (windows)")
             return 0
+        if command == "dashboard":
+            return cmd_dashboard(args.host, args.port)
         return 2
     except KeyboardInterrupt:
         return 130
