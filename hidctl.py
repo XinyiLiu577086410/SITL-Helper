@@ -445,6 +445,25 @@ def port_has_established(port: int) -> bool:
     )
 
 
+def listening_ports(pid: int | None = None) -> set[int]:
+    """Ports in LISTENING state, optionally restricted to one owner pid.
+
+    This is connect-free, unlike port_open: safe to poll while SITL is armed.
+    """
+    rows = netstat_rows() or []
+    ports: set[int] = set()
+    for local, _foreign, state, row_pid in rows:
+        if state != "LISTENING":
+            continue
+        if pid is not None and row_pid != pid:
+            continue
+        try:
+            ports.add(int(local.rsplit(":", 1)[-1]))
+        except (ValueError, IndexError):
+            continue
+    return ports
+
+
 def bridge_connected(pid: int) -> bool | None:
     rows = netstat_rows()
     if rows is None:
@@ -1101,12 +1120,16 @@ def status_data() -> dict:
     sitl = find_sitl()
     stray_sitl = untracked_sitl(sitl_pid if sitl_running else None)
     stray_bridge = untracked_bridge(bridge_pid if bridge_running else None)
+    # Never probe SITL ports by connecting: the Cygwin SITL build dies from
+    # SIGPIPE when a client connects and drops mid-write (e.g. while the OSD
+    # stream is active after arming).  Read LISTENING state from netstat.
+    listening = listening_ports(sitl_pid if sitl_running else None)
     return {
         "platform": "windows",
         "sitl": {
             "running": sitl_running,
             "pid": sitl_pid,
-            "ports": {str(port): port_open(port) for port in PORTS},
+            "ports": {str(port): port in listening for port in PORTS},
             "binary": str(sitl) if sitl else None,
         },
         "bridge": {
