@@ -117,28 +117,28 @@ function renderStatus(s) {
   }
 
   // diagram texts
-  $("#sitl-state").textContent = sitl.running ? `running · pid ${sitl.pid}` : "stopped";
+  $("#sitl-state").textContent = sitl.running ? `运行中 · pid ${sitl.pid}` : "已停止";
   $("#sitl-sub").textContent = sitl.binary
     ? sitl.binary.split(/[\\/]/).pop()
     : "飞控逻辑 · 接收机→混控→PID";
   $("#bridge-state").textContent = bridge.running
-    ? `pid ${bridge.pid} · ${bridge.connected ? "connected" : bridge.connected === false ? "waiting…" : "unknown"}`
-    : "stopped";
+    ? `pid ${bridge.pid} · ${bridge.connected ? "已连接" : bridge.connected === false ? "等待连接…" : "状态未知"}`
+    : "已停止";
   $("#bridge-target").textContent = bridge.target || "127.0.0.1:5762";
   $("#conf-state").textContent =
     (links["5760"] || {}).established > 0 ? "已连接 5760" : "未连接";
   $("#hitl-sub").textContent = hitl.version ? `v${hitl.version} · win.xpl` : "win.xpl · 传感器+控制+OSD";
-  $("#hitl-state").textContent = hitl.connected ? "link: connected" : "link: disconnected";
+  $("#hitl-state").textContent = hitl.connected ? "已连接 5761" : "未连接 5761";
   $("#xplane-state").textContent = xplane.running
-    ? `running ${xplane.version || ""} · pid ${xplane.pid}`
-    : xplane.version ? `installed ${xplane.version} · 未运行` : "未检测到";
+    ? `运行中 ${xplane.version || ""} · pid ${xplane.pid}`
+    : xplane.version ? `已安装 ${xplane.version} · 未运行` : "未检测到";
 
   // stat cards
   card("#card-sitl", "#stat-sitl", sitl.running ? "on" : "off", sitl.running
     ? `<b>运行中</b> · pid <span class="mono">${sitl.pid}</span><br>` +
-      `端口 <span class="mono">${Object.entries(sitl.ports || {}).filter(([, v]) => v).map(([k]) => k).join(", ") || "—"}</span><br>` +
-      `<span class="mono">${shortPath(sitl.binary)}</span>`
-    : `未运行<br><span class="mono">${shortPath(sitl.binary) || "未找到 SITL 二进制"}</span>`);
+      `端口 <span class="mono">${Object.entries(sitl.ports || {}).filter(([, v]) => v).map(([k]) => k).join(", ") || "—"}</span>`
+    : sitl.binary ? "未运行" : "未运行<br>未找到 SITL 二进制",
+    [sitl.binary]);
 
   const bridgeState = bridge.running ? (bridge.connected ? "on" : "warn") : "off";
   card("#card-bridge", "#stat-bridge", bridgeState, bridge.running
@@ -149,29 +149,94 @@ function renderStatus(s) {
 
   card("#card-xplane", "#stat-xplane", xplane.running ? "on" : "off", xplane.version
     ? (xplane.running
-        ? `<b>运行中</b> ${xplane.version} · pid <span class="mono">${xplane.pid}</span><br>`
-        : `已安装 ${xplane.version} · 未运行<br>`) +
-      `<span class="mono">${shortPath(xplane.path)}</span>`
-    : "未检测到 X-Plane");
+        ? `<b>运行中</b> ${xplane.version} · pid <span class="mono">${xplane.pid}</span>`
+        : `已安装 ${xplane.version} · 未运行`)
+    : "未检测到 X-Plane",
+    [xplane.path]);
 
   card("#card-hitl", "#stat-hitl", hitl.connected ? "on" : "off", hitl.installed
     ? `已安装 <b>v${hitl.version || "?"}</b><br>` +
-      (hitl.connected ? "<b>已连接 5761</b><br>" : "未连接 5761<br>") +
-      `<span class="mono">${shortPath(hitl.path)}</span>`
-    : "未找到插件（win.xpl）");
+      (hitl.connected ? "<b>已连接 5761</b>" : "未连接 5761")
+    : "未找到插件（win.xpl）",
+    [hitl.path]);
 
   const e = s.eeprom || {};
   card("#card-eeprom", "#stat-eeprom", e.exists ? "on" : "bad", e.exists
-    ? `<span class="mono">${(e.size / 1024).toFixed(0)} KB</span> · ${e.mtime || ""}<br>` +
-      `<span class="mono">${shortPath(e.path)}</span>`
-    : "plane.bin 不存在<br>SITL 首次启动会生成默认配置");
+    ? `<span class="mono">${(e.size / 1024).toFixed(0)} KB</span> · ${e.mtime || ""}`
+    : "plane.bin 不存在<br>SITL 首次启动会生成默认配置",
+    [e.path]);
+
+  // input source: diagram node + switcher chips
+  const input = s.input || {};
+  const srcNames = { joystick: "手柄", keyboard: "键盘", auto: "自动" };
+  $("#hid-source").textContent = input.active
+    ? `当前输入：${srcNames[input.active] || input.active}${input.device ? ` · ${input.device}` : ""}`
+    : "当前输入：—";
+  $$("[data-input]").forEach((chip) => {
+    const v = chip.dataset.input;
+    chip.classList.toggle("active", v === (input.configured || "auto"));
+    chip.classList.toggle("live", v === input.active);
+  });
 }
 
-function card(cardSel, bodySel, state, html) {
+function card(cardSel, bodySel, state, html, paths = []) {
   const dot = $(cardSel)?.querySelector(".dot");
   if (dot) dot.className = `dot dot-${state}`;
   const body = $(bodySel);
-  if (body) body.innerHTML = html;
+  if (!body) return;
+  body.innerHTML = html;
+  for (const p of paths) {
+    if (p) body.appendChild(pathRow(p));
+  }
+}
+
+/* ---------- expandable, copyable paths ---------- */
+const expandedPaths = new Set();
+
+function pathRow(full) {
+  const row = document.createElement("div");
+  row.className = "path-row" + (expandedPaths.has(full) ? " expanded" : "");
+  const span = document.createElement("span");
+  span.className = "path";
+  span.textContent = expandedPaths.has(full) ? full : shortPath(full);
+  span.title = "点击展开/收起完整路径";
+  span.addEventListener("click", () => {
+    if (expandedPaths.has(full)) expandedPaths.delete(full);
+    else expandedPaths.add(full);
+    row.classList.toggle("expanded", expandedPaths.has(full));
+    span.textContent = expandedPaths.has(full) ? full : shortPath(full);
+  });
+  const btn = document.createElement("button");
+  btn.className = "copy-btn";
+  btn.title = "复制完整路径";
+  btn.textContent = "⧉";
+  btn.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    if (await copyText(full)) {
+      btn.textContent = "✓";
+      setTimeout(() => { btn.textContent = "⧉"; }, 1200);
+    }
+  });
+  row.append(span, btn);
+  return row;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { /* ignore */ }
+    ta.remove();
+    return ok;
+  }
 }
 
 function shortPath(p) {
@@ -215,7 +280,10 @@ async function runAction(action, component, btn) {
 async function loadConfig() {
   try {
     const cfg = await api("/api/config");
-    $("#config-path").textContent = cfg.path || "";
+    const cfgPath = $("#config-path");
+    cfgPath.innerHTML = "";
+    if (cfg.path_abs) cfgPath.appendChild(pathRow(cfg.path_abs));
+    else cfgPath.textContent = cfg.path || "";
     const tbody = $("#channel-table tbody");
     tbody.innerHTML = "";
     if (!cfg.exists) {
@@ -446,6 +514,37 @@ $$(".chip").forEach((chip) => {
 });
 
 $("#log-refresh").addEventListener("click", refreshLogs);
+
+/* ---------------- input source switcher ---------------- */
+$$("[data-input]").forEach((chip) => {
+  chip.addEventListener("click", async () => {
+    const source = chip.dataset.input;
+    const names = { auto: "自动", joystick: "手柄", keyboard: "键盘" };
+    try {
+      const s = await api("/api/status");
+      if (s.bridge && s.bridge.connected &&
+          !confirm(`切换到「${names[source]}」需要重启手柄桥，RC 会中断 1-2 秒（飞行中可能触发失控保护）。继续？`)) {
+        return;
+      }
+    } catch { /* status unreadable; proceed anyway */ }
+    chip.disabled = true;
+    toast(`切换输入源为「${names[source]}」，重启手柄桥中…`, false, true);
+    try {
+      const result = await api("/api/input", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source }),
+      });
+      const ok = result.rc === 0;
+      toast(`输入源切换${ok ? "完成" : `失败 (rc=${result.rc})`}\n${result.output || ""}`, !ok);
+    } catch (err) {
+      toast(`切换输入源出错：${err.message}`, true);
+    } finally {
+      chip.disabled = false;
+      setTimeout(refreshStatus, 1500);
+    }
+  });
+});
 $("#doctor-run").addEventListener("click", runDoctor);
 $("#backups-refresh").addEventListener("click", refreshBackups);
 

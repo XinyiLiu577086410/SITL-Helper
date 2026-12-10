@@ -65,9 +65,10 @@
       <!-- ===== HID controller ===== -->
       <g id="node-hid" class="node node-off">
         <rect x="42" y="242" width="170" height="116" rx="14"/>
-        <text x="127" y="282" class="node-title">HID 控制器</text>
-        <text x="127" y="306" class="node-sub">遥控器 / 手柄 / 键盘</text>
-        <text x="127" y="330" class="node-sub" id="hid-detail">CH1-4 摇杆 · 旋钮 · 开关</text>
+        <text x="127" y="278" class="node-title">HID 控制器</text>
+        <text x="127" y="300" class="node-sub">遥控器 / 手柄 / 键盘</text>
+        <text x="127" y="322" class="node-sub" id="hid-detail">CH1-4 摇杆 · 旋钮 · 开关</text>
+        <text x="127" y="346" class="node-mono" id="hid-source">当前输入：—</text>
       </g>
 
       <!-- ===== bridge ===== -->
@@ -75,7 +76,7 @@
         <rect x="262" y="242" width="190" height="116" rx="14"/>
         <text x="357" y="278" class="node-title">hid2msp.py</text>
         <text x="357" y="300" class="node-sub">HID/键盘 → MSP 接收机</text>
-        <text x="357" y="324" class="node-mono" id="bridge-state">stopped</text>
+        <text x="357" y="324" class="node-mono" id="bridge-state">已停止</text>
         <text x="357" y="346" class="node-sub" id="bridge-target">127.0.0.1:5762</text>
       </g>
 
@@ -112,14 +113,14 @@
           <text x="574" y="452" class="uart-desc">MSP DisplayPort</text>
           <text x="752" y="442" class="uart-badge" text-anchor="end">—</text>
         </g>
-        <text x="649" y="492" class="node-mono" id="sitl-state">stopped</text>
+        <text x="649" y="492" class="node-mono" id="sitl-state">已停止</text>
       </g>
 
       <!-- ===== Configurator ===== -->
       <g id="node-configurator" class="node node-off">
         <rect x="876" y="62" width="244" height="96" rx="14"/>
         <text x="998" y="100" class="node-title">INAV Configurator</text>
-        <text x="998" y="124" class="node-sub">配置 / CLI / Receiver</text>
+        <text x="998" y="124" class="node-sub">配置 / CLI / 接收机</text>
         <text x="998" y="146" class="node-mono" id="conf-state">未连接</text>
       </g>
 
@@ -128,7 +129,7 @@
         <rect x="876" y="216" width="244" height="96" rx="14"/>
         <text x="998" y="252" class="node-title">INAV HITL 插件</text>
         <text x="998" y="276" class="node-sub" id="hitl-sub">win.xpl · 传感器+控制+OSD</text>
-        <text x="998" y="298" class="node-mono" id="hitl-state">link: —</text>
+        <text x="998" y="298" class="node-mono" id="hitl-state">连接：—</text>
       </g>
 
       <!-- ===== X-Plane ===== -->
@@ -136,7 +137,7 @@
         <rect x="876" y="338" width="244" height="120" rx="14"/>
         <text x="998" y="376" class="node-title">X-Plane 11</text>
         <text x="998" y="400" class="node-sub">INAV Surfwing · 物理+渲染</text>
-        <text x="998" y="424" class="node-mono" id="xplane-state">not running</text>
+        <text x="998" y="424" class="node-mono" id="xplane-state">未运行</text>
         <text x="998" y="446" class="node-sub">外部进程 · 不受 hidctl 管理</text>
       </g>
 
@@ -163,6 +164,12 @@
     <div class="card stat" id="card-bridge">
       <div class="stat-head"><span class="dot dot-off"></span><h3>手柄桥 hid2msp</h3></div>
       <div class="stat-body" id="stat-bridge">—</div>
+      <div class="stat-actions input-row">
+        <span class="input-label">输入源</span>
+        <button class="chip input-chip" data-input="auto">自动</button>
+        <button class="chip input-chip" data-input="joystick">手柄</button>
+        <button class="chip input-chip" data-input="keyboard">键盘</button>
+      </div>
       <div class="stat-actions">
         <button class="btn btn-sm" data-action="start" data-component="bridge">启动</button>
         <button class="btn btn-sm" data-action="restart" data-component="bridge">重启</button>

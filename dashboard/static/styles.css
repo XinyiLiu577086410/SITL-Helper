@@ -190,6 +190,29 @@ main {
 .chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 .follow { font-size: 12px; color: var(--text-dim); display: flex; gap: 6px; align-items: center; }
 
+/* ---------- input source switcher ---------- */
+.input-row { align-items: center; margin-bottom: 8px; }
+.input-label { font-size: 12px; color: var(--text-dim); }
+.input-chip { font-family: inherit; }
+.input-chip.live::after {
+  content: "●"; color: var(--ok); font-size: 8px; margin-left: 5px;
+  vertical-align: 2px;
+}
+
+/* ---------- expandable paths ---------- */
+.path-row { display: flex; align-items: flex-start; gap: 6px; margin-top: 2px; }
+.path {
+  cursor: pointer; color: #9db4ff; word-break: break-all;
+  font-family: var(--mono); font-size: 11.5px; line-height: 1.5;
+}
+.path:hover { text-decoration: underline; }
+.path-row.expanded .path { color: var(--text); }
+.copy-btn {
+  background: none; border: none; color: var(--text-dim); cursor: pointer;
+  font-size: 12px; padding: 1px 3px; border-radius: 5px; flex: none;
+}
+.copy-btn:hover { color: var(--text); background: var(--bg-soft); }
+
 .log-view {
   margin: 0; padding: 14px; height: 320px; overflow: auto;
   background: #070b18; border-radius: 12px; border: 1px solid var(--card-border);

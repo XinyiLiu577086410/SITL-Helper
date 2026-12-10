@@ -157,10 +157,43 @@ def probe_links() -> dict[str, dict]:
     return links
 
 
+def bridge_input_state() -> dict:
+    """Configured input source plus the active one parsed from the bridge log."""
+    configured = None
+    if HID_CONFIG.is_file():
+        try:
+            cfg = json.loads(HID_CONFIG.read_text(encoding="utf-8"))
+            configured = (cfg.get("keyboard") or {}).get("source")
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    active = None
+    device = None
+    # Scan the recent bridge log backwards; the latest marker wins.
+    for line in reversed(tail_lines(LOGS / "bridge.log", 300)):
+        if "gamepad reconnected" in line:
+            active = "joystick"
+            break
+        if "gamepad disconnected" in line:
+            active = "keyboard"
+            break
+        if "gamepad:" in line:
+            active = "joystick"
+            match = re.search(r"gamepad:\s*(.+?)\s+axes=", line)
+            if match:
+                device = match.group(1)
+            break
+        if "keyboard: enabled" in line:
+            active = "keyboard"
+            break
+    return {"configured": configured, "active": active, "device": device}
+
+
 def api_status() -> dict:
     data = dict(STATUS.get())
     data["links"] = probe_links()
     data["ports"] = {str(p): role for p, role in PORT_ROLES.items()}
+    data["input"] = bridge_input_state()
     data["server_time"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     return data
 
@@ -233,6 +266,7 @@ def api_config() -> dict:
     return {
         "exists": True,
         "path": str(HID_CONFIG.relative_to(ROOT)),
+        "path_abs": str(HID_CONFIG),
         "host": cfg.get("host"),
         "port": cfg.get("port"),
         "rate_hz": cfg.get("rate_hz"),
@@ -311,6 +345,15 @@ def api_backup(label: str) -> dict:
     if label:
         argv += ["--name", label]
     rc, out = run_hidctl(*argv, timeout=30)
+    return {"rc": rc, "output": out.strip()}
+
+
+def api_input(source: str) -> dict:
+    """Restart the bridge with a forced input source (runtime only)."""
+    if source not in {"auto", "joystick", "keyboard"}:
+        return {"rc": 2, "output": "source must be auto, joystick or keyboard"}
+    rc, out = run_hidctl("restart", "bridge", "--input", source, timeout=90)
+    STATUS.invalidate()
     return {"rc": rc, "output": out.strip()}
 
 
@@ -402,7 +445,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/")
-        if route not in {"/api/action", "/api/invert", "/api/config", "/api/backup", "/api/restore"}:
+        if route not in {"/api/action", "/api/invert", "/api/config", "/api/backup", "/api/restore", "/api/input"}:
             self.send_error(404, "not found")
             return
         try:
@@ -433,6 +476,9 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/backup":
             label = re.sub(r"[^A-Za-z0-9._-]+", "-", str(payload.get("label", "")))[:40]
             self.send_json(api_backup(label))
+            return
+        if route == "/api/input":
+            self.send_json(api_input(str(payload.get("source", ""))))
             return
         if route == "/api/restore":
             if payload.get("confirm") is not True:
