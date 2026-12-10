@@ -161,13 +161,14 @@ main {
 .tbl td.mono { font-family: var(--mono); font-size: 11.5px; }
 .tbl tr:last-child td { border-bottom: none; }
 
-.kbd-box { margin-top: 16px; border-top: 1px dashed var(--card-border); padding-top: 12px; }
-.kbd-box h3 { font-size: 13px; margin: 0 0 8px; }
-.kbd-info { font-size: 12px; color: var(--text-dim); line-height: 1.7; }
-.kbd-info code {
-  font-family: var(--mono); font-size: 11px; background: var(--bg-soft);
+.kbd-meta { margin-top: 10px; border-top: 1px dashed var(--card-border); padding-top: 10px; }
+kbd.key {
+  font-family: var(--mono); font-size: 10.5px; background: var(--bg-soft);
   padding: 1px 6px; border-radius: 6px; border: 1px solid var(--card-border);
+  white-space: nowrap;
 }
+.kbd-item { white-space: nowrap; margin-right: 8px; }
+.kbd-item:last-child { margin-right: 0; }
 
 /* ---------- tabs / logs ---------- */
 .tabs { display: flex; gap: 6px; margin-bottom: 12px; }

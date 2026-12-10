@@ -25,6 +25,16 @@ const KEY_ACTION_LABELS = {
   mode_1: "模式1", mode_2: "模式2", mode_3: "模式3",
   mode_4: "模式4", mode_5: "模式5", mode_6: "模式6",
 };
+// keyboard action -> RC channel it drives (for the unified table)
+const ACTION_TO_CHANNEL = {
+  roll_left: 1, roll_right: 1,
+  pitch_up: 2, pitch_down: 2,
+  throttle_up: 3, throttle_down: 3,
+  yaw_left: 4, yaw_right: 4,
+  nav_wp: 6, arm: 7,
+  mode_1: 8, mode_2: 8, mode_3: 8,
+  mode_4: 8, mode_5: 8, mode_6: 8,
+};
 
 /* ---------------- toast ---------------- */
 let toastTimer = null;
@@ -286,16 +296,19 @@ async function loadConfig() {
     else cfgPath.textContent = cfg.path || "";
     const tbody = $("#channel-table tbody");
     tbody.innerHTML = "";
+    const kb = cfg.keyboard || {};
+    const kbByChannel = keysByChannel(kb.keys || {});
     if (!cfg.exists) {
-      tbody.innerHTML = `<tr><td colspan="3" class="hint">config/hid2msp_inav.json 不存在，先运行 hidctl setup</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="4" class="hint">config/hid2msp_inav.json 不存在，先运行 hidctl setup</td></tr>`;
     } else {
       for (const row of cfg.channels || []) {
         const tr = document.createElement("tr");
         const label = row.label || CHANNEL_LABELS[row.channel] || "";
         const src = (row.sources || []).map((x) => x.detail).join("；");
-        tr.innerHTML = `<td class="mono">CH${row.channel}</td><td></td><td class="mono"></td>`;
+        tr.innerHTML = `<td class="mono">CH${row.channel}</td><td></td><td class="mono"></td><td></td>`;
         tr.children[1].textContent = label;
         tr.children[2].textContent = src;
+        tr.children[3].innerHTML = kbByChannel[row.channel] || "—";
         tbody.appendChild(tr);
       }
     }
@@ -306,26 +319,59 @@ async function loadConfig() {
     mtbody.innerHTML = "";
     modes.forEach((m, i) => {
       const tr = document.createElement("tr");
-      tr.innerHTML = `<td>${i + 1}</td><td class="mono">${m.pwm}</td><td>${m.name}</td>`;
+      const key = (kb.keys || {})[`mode_${i + 1}`];
+      tr.innerHTML = `<td>${i + 1}</td><td class="mono">${m.pwm}</td><td></td><td></td>`;
+      tr.children[2].textContent = m.name;
+      tr.children[3].innerHTML = key ? `<kbd class="key"></kbd>` : "—";
+      if (key) tr.children[3].firstChild.textContent = key;
       mtbody.appendChild(tr);
     });
 
-    // keyboard info
-    const kb = cfg.keyboard || {};
-    if (kb.enabled) {
-      const keys = Object.entries(kb.keys || {})
-        .map(([action, key]) => `${KEY_ACTION_LABELS[action] || action} <code>${key}</code>`)
-        .join(" · ");
-      $("#kbd-info").innerHTML =
-        `输入源 <code>${kb.source || "auto"}</code>` +
-        (kb.foreground_only ? ` · 仅 <code>${kb.window_process || "X-Plane.exe"}</code> 前台生效` : " · 全局生效") +
-        `<br>${keys}`;
+    // keyboard meta line under the unified table
+    const meta = $("#kbd-meta");
+    if (!cfg.exists) {
+      meta.textContent = "";
+    } else if (kb.enabled) {
+      meta.innerHTML =
+        `键盘：输入源 <kbd class="key"></kbd>` +
+        (kb.foreground_only ? ` · 仅 <kbd class="key"></kbd> 前台生效` : " · 全局生效") +
+        ` · 轴/油门速率 ${kb.axis_rate ?? "—"}/${kb.throttle_rate ?? "—"} PWM/s`;
+      const kbdEls = meta.querySelectorAll("kbd");
+      kbdEls[0].textContent = kb.source || "auto";
+      if (kb.foreground_only && kbdEls[1]) kbdEls[1].textContent = kb.window_process || "X-Plane.exe";
     } else {
-      $("#kbd-info").textContent = "键盘控制未启用";
+      meta.textContent = "键盘控制未启用";
     }
   } catch (err) {
     console.warn(err);
   }
+}
+
+// Group keyboard bindings by the RC channel they drive, as HTML snippets.
+function keysByChannel(keys) {
+  const grouped = {};
+  for (const [action, key] of Object.entries(keys)) {
+    const ch = ACTION_TO_CHANNEL[action];
+    if (!ch) continue;
+    grouped[ch] = grouped[ch] || [];
+    grouped[ch].push(
+      `<span class="kbd-item">${KEY_ACTION_LABELS[action] || action} <kbd class="key"></kbd></span>`
+    );
+  }
+  // fill key names safely (no HTML injection from config)
+  const result = {};
+  for (const [ch, items] of Object.entries(grouped)) {
+    const div = document.createElement("div");
+    div.innerHTML = items.join(" ");
+    const kbdEls = div.querySelectorAll("kbd");
+    // assign in the same order as entries were pushed
+    const actionKeys = Object.entries(keys)
+      .filter(([a]) => ACTION_TO_CHANNEL[a] === Number(ch))
+      .map(([, k]) => k);
+    kbdEls.forEach((el, i) => { el.textContent = actionKeys[i] ?? ""; });
+    result[ch] = div.innerHTML;
+  }
+  return result;
 }
 
 function deriveModes(cfg) {
