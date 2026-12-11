@@ -119,7 +119,7 @@ function renderStatus(s) {
   setEdge("edge-5760", (links["5760"] || {}).established > 0, sitl.running);
   setEdge("edge-5761", (links["5761"] || {}).established > 0 || hitl.connected, sitl.running);
   setEdge("edge-xplane", xplane.running && hitl.connected, xplane.running);
-  setEdge("edge-5763", false, sitl.running);
+  setEdge("edge-5763", (links["5763"] || {}).established > 0, sitl.running);
 
   // uart rows
   for (const port of ["5760", "5761", "5762", "5763"]) {
