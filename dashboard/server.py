@@ -46,6 +46,10 @@ PORT_ROLES = {
 ACTIONS = {"start", "stop", "restart"}
 COMPONENTS = {"all", "sitl", "bridge"}
 
+# Keep every helper process windowless: the server may run without a
+# console, and each console-subprocess would otherwise pop a window.
+CREATE_NO_WINDOW = 0x08000000
+
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -71,6 +75,7 @@ def run_hidctl(*args: str, timeout: float = 90.0) -> tuple[int, str]:
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
+            creationflags=CREATE_NO_WINDOW,
         )
         return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
     except subprocess.TimeoutExpired:
@@ -131,6 +136,7 @@ def probe_links() -> dict[str, dict]:
                 encoding="utf-8",
                 errors="replace",
                 timeout=10,
+                creationflags=CREATE_NO_WINDOW,
             )
             output += proc.stdout
         except (OSError, subprocess.TimeoutExpired):
@@ -442,6 +448,7 @@ def validate_config_text(text: str) -> tuple[bool, str]:
             ],
             cwd=ROOT, capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=20,
+            creationflags=CREATE_NO_WINDOW,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, f"校验进程执行失败：{exc}"
