@@ -1,0 +1,64 @@
+# AGENTS.md — SITL Helper 交接文档
+
+> 写给后续接手的 agent：读完这份再动手。本项目教训大多是用崩溃换来的，遵守「关键约束」一节可以少走弯路。
+
+## 1. 项目身份
+
+- **SITL Helper**（原名 hid-as-rx，2026-12-11 更名）：在 Windows 上把 HID 手柄/键盘变成 INAV SITL 的 RC 输入，配合 X-Plane 11 做 HITL 固定翼仿真。
+- 分支：`windows`（全部 Windows 原生实现；macOS 版在 `main` 分支，文档归档于 `docs/README-macos.md`，不要改）。
+- 语言/运行时的坑：本机 `python` 是 `.venv` shim，会 re-exec 出子进程（pid 与启动 pid 不同）；shell 环境缺 `ProgramFiles` 变量，探测外部程序时已做 SystemDrive 回退。
+- 提交信息用**英文**（仓库惯例）。
+
+## 2. 架构一句话
+
+手柄/键盘 → `scripts/hid2msp.py`（50Hz `MSP_SET_RAW_RC`，TCP 5762）→ INAV SITL（Cygwin 二进制，UART1-4 = 5760-5763）→ X-Plane HITL（5761）。`sitlctl.cmd` 是唯一 CLI 入口；`dashboard/` 是 Web 看板（标准库 HTTP + 原生 JS）。
+
+## 3. 目录地图
+
+| 路径 | 内容 |
+|---|---|
+| `sitlctl.py` / `sitlctl.cmd` | 主 CLI（~2700 行）。`hidctl.cmd` 是兼容壳，勿删 |
+| `scripts/hid2msp.py` | 桥本体：输入源三模式（auto/hid/keyboard）、通道合成、StateWriter |
+| `scripts/keyboard_input.py` | Win32 全局键盘捕获，组合键、前台窗口限制 |
+| `scripts/logpump.py` | 进程托管泵：时间戳日志、退出码、pidfile（内部组件） |
+| `dashboard/server.py` + `static/` | 看板。API 全部以 `/api/` 开头；无框架无依赖 |
+| `config/hid2msp_inav.json` | 唯一生效的键位/通道映射（用户数据，未跟踪） |
+| `config/profiles/` | 键位方案库（看板管理，已 gitignore） |
+| `config/runtime/` | eeprom `plane.bin` + 各类自动备份（勿动） |
+| `run/` | pid 文件、`channels.json`（桥→看板状态）、`input-mode.json`（看板→桥命令） |
+| `logs/` | `sitl.log` / `bridge.log` / `sitlctl.log`，logpump 记录退出码 |
+
+## 4. 常用命令
+
+```cmd
+sitlctl.cmd start|stop|restart [sitl|bridge|all]   REM 组件管理
+sitlctl.cmd status [--json]                        REM 状态（看板后端就吃这个）
+sitlctl.cmd setup joystick|keyboard                REM 映射向导
+sitlctl.cmd dashboard [--port 7100]                REM 看板（也可 python dashboard/server.py）
+sitlctl.cmd doctor | config check | invert N --restart
+```
+
+看板开发预览：`cd dashboard && npm run dev`（`npm run dev` = `python server.py`）。
+
+## 5. 关键约束（血泪史，必读）
+
+1. **永不向 SITL 的 TCP 端口（5760-5763）发起探测性连接**。Cygwin 版 SITL 向已断开的 socket 写入会吃 SIGPIPE 直接死（上游 master 至今未修）。端口状态一律 `netstat -ano` 解析；等端口就绪只能用这种方式轮询。
+2. **退出码解读**（`logs/sitl.log`，Cygwin 编码 `信号<<8`）：`0x800`=SIGFPE（除零，2026-11 后未再现）、`0xD00`=SIGPIPE（2026-12-10 修掉探测后未再现）、`1`=正常停止/手动终止，**不是崩溃**。
+3. **所有子进程必须带 `CREATE_NO_WINDOW`**（hidctl/logpump/server 已全部落实）。服务器后台运行时没有控制台，漏一个用户桌面就会弹 shell 窗口。
+4. **桥与看板之间只走文件，不走 socket**：状态 `run/channels.json`（桥写，5Hz 原子替换），命令 `run/input-mode.json`（看板写，桥 0.5s 轮询热切换输入源）。改映射配置才需要重启桥。
+5. **配置保存三重校验**：JSON 语法 → 语义白名单（轴 kind、multi values、15 个必需键盘动作）→ 子进程真实 `hid2msp.load_config`。保存前自动备份到 `config/runtime/hid2msp-backups/`。
+6. **`config/INAV_SITL_MINIMAL_NODEFAULTS.txt` 是用户手动维护的**（Configurator diff all 同步），不要替他提交；他可能长期保持未提交状态。
+7. **`https%3a%2f%2f...` 目录是 Cygwin 安装缓存残留**，不是项目文件（已 gitignore），不要提交、也不要当源码读。
+8. **7100 端口双绑定**：Kimi 预览托管可能自己也起 `server.py`（`SO_REUSEADDR` 允许多个 LISTENING），页面行为怪异时先 `netstat -ano | findstr :7100` 查有几个监听 pid、各是什么时候的代码。
+9. **pidfile 防伪**：`run/<component>.pid` 第二行是进程创建时间戳，识别进程前必须比对（pid 复用误杀过一次）。
+10. 看板服务器若是开发中临时起的，交付前确认归属：用户在用时保持运行并说明；否则停掉（Kimi 托管预览的生命周期由客户端负责）。
+
+## 6. 运行模型（稳态全飞）
+
+进程：logpump(sitl) + inav_SITL.exe + logpump(bridge) + hid2msp.py + dashboard server.py（+ 外部 X-Plane / Configurator）。线程：桥和泵全部单线程；看板主线程 + 每连接一线程（ThreadingHTTPServer）。另有短命进程：状态轮询每 2.5s 一个 `sitlctl status --json` + 两个 netstat。
+
+## 7. 测试与验证
+
+- 无测试套件；验证靠 `sitlctl doctor`、`config check` 和实际跑通启动链路。
+- 看板改动用 InAppBrowser 的 `evaluate` 做 DOM 级断言（截图常因面板不可见失败）。
+- 改桥/看板后实测三态：键盘可用、手柄缺失时 auto 落键盘、手柄插入自动回切（无手柄环境看日志 `input mode:` 行即可）。
