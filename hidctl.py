@@ -2528,7 +2528,7 @@ def release_lock() -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="hidctl",
-        description="Manage INAV SITL and the HID-to-MSP bridge on Windows. X-Plane is external.",
+        description="SITL Helper: manage INAV SITL and the HID-to-MSP bridge on Windows. X-Plane is external.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

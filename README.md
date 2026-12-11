@@ -1,4 +1,6 @@
-# hid-as-rx — Windows 分支
+# SITL Helper — Windows 分支
+
+> 原名 hid-as-rx，现更名为 **SITL Helper**。
 
 在 **Windows** 上用 HID 手柄/遥控器当接收机，驱动 **INAV SITL**，并把 **X-Plane 11**
 当作飞行仿真器。

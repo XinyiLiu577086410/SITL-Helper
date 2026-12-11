@@ -1,4 +1,4 @@
-/* hid-as-rx dashboard frontend */
+/* SITL Helper dashboard frontend */
 "use strict";
 
 const $ = (sel) => document.querySelector(sel);

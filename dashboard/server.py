@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""hid-as-rx dashboard server.
+"""SITL Helper dashboard server.
 
 A small standard-library HTTP server that wraps ``hidctl.py`` and serves the
 web dashboard. It owns no state of its own: every piece of information comes
@@ -637,7 +637,7 @@ def api_restore(name: str) -> dict:
 # HTTP layer
 # ---------------------------------------------------------------------------
 class Handler(BaseHTTPRequestHandler):
-    server_version = "hid-as-rx-dashboard/1.0"
+    server_version = "sitl-helper-dashboard/1.0"
 
     def log_message(self, fmt: str, *args) -> None:  # quieter logs
         sys.stderr.write(
@@ -772,7 +772,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="hid-as-rx dashboard server")
+    parser = argparse.ArgumentParser(description="SITL Helper dashboard server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=7100)
     args = parser.parse_args()
@@ -783,7 +783,7 @@ def main() -> int:
 
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     url = f"http://{args.host}:{server.server_address[1]}/"
-    print(f"hid-as-rx dashboard listening on {url}")
+    print(f"SITL Helper dashboard listening on {url}")
     print(f"project root: {ROOT}")
     try:
         server.serve_forever()
