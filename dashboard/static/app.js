@@ -564,20 +564,12 @@ $$(".chip").forEach((chip) => {
 
 $("#log-refresh").addEventListener("click", refreshLogs);
 
-/* ---------------- input source switcher ---------------- */
+/* ---------------- input source switcher (hot, no bridge restart) -------- */
 $$("[data-input]").forEach((chip) => {
   chip.addEventListener("click", async () => {
     const source = chip.dataset.input;
     const names = { auto: "自动", joystick: "手柄", keyboard: "键盘" };
-    try {
-      const s = await api("/api/status");
-      if (s.bridge && s.bridge.connected &&
-          !confirm(`切换到「${names[source]}」需要重启手柄桥，RC 会中断 1-2 秒（飞行中可能触发失控保护）。继续？`)) {
-        return;
-      }
-    } catch { /* status unreadable; proceed anyway */ }
     chip.disabled = true;
-    toast(`切换输入源为「${names[source]}」，重启手柄桥中…`, false, true);
     try {
       const result = await api("/api/input", {
         method: "POST",
@@ -585,12 +577,15 @@ $$("[data-input]").forEach((chip) => {
         body: JSON.stringify({ source }),
       });
       const ok = result.rc === 0;
-      toast(`输入源切换${ok ? "完成" : `失败 (rc=${result.rc})`}\n${result.output || ""}`, !ok);
+      toast(`输入源 →「${names[source]}」${ok ? "" : ` 失败 (rc=${result.rc})`}\n${result.output || ""}`, !ok);
+      if (ok) {
+        $$("[data-input]").forEach((c) => c.classList.toggle("active", c === chip));
+      }
     } catch (err) {
       toast(`切换输入源出错：${err.message}`, true);
     } finally {
       chip.disabled = false;
-      setTimeout(refreshStatus, 1500);
+      setTimeout(refreshStatus, 800);
     }
   });
 });
@@ -608,8 +603,17 @@ async function refreshChannels() {
     return;
   }
   const cells = $$(".pwm[data-ch]");
-  if (!cells.length) return;
   const live = data.exists && data.sending && Array.isArray(data.channels) && data.age_ms < 1500;
+  // reflect the live input source faster than the 2.5 s status poll
+  if (data.exists && data.age_ms < 1500) {
+    const srcNames = { joystick: "手柄", keyboard: "键盘" };
+    $("#hid-source").textContent = data.source
+      ? `当前输入：${srcNames[data.source] || data.source}${data.device ? ` · ${data.device}` : ""}`
+      : "当前输入：—";
+    $$("[data-input]").forEach((c) =>
+      c.classList.toggle("live", c.dataset.input === data.source));
+  }
+  if (!cells.length) return;
   for (const el of cells) {
     const ch = Number(el.dataset.ch);
     const val = live ? data.channels[ch - 1] : null;

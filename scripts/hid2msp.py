@@ -427,6 +427,7 @@ class StateWriter:
         device: Optional[str],
         sending: bool,
         rate_hz: float,
+        input_mode: Optional[str] = None,
         force: bool = False,
     ) -> None:
         now = time.monotonic()
@@ -438,6 +439,7 @@ class StateWriter:
             "sending": sending,
             "source": source,
             "device": device,
+            "input_mode": input_mode,
             "rate_hz": rate_hz,
             "channels": [int(v) for v in channels] if channels is not None else None,
         }
@@ -450,7 +452,8 @@ class StateWriter:
 
 
 def run(cfg: Config, test: bool, once: bool, verbose: bool,
-        state_file: Optional[str] = None) -> int:
+        state_file: Optional[str] = None,
+        command_file: Optional[str] = None) -> int:
     link = MspLink(cfg.host, cfg.port)
     if not link.connect():
         if once:
@@ -518,7 +521,12 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool,
         link.close()
         return 2
 
-    allow_keyboard_fallback = (not test) and source == "auto" and cfg.keyboard.enabled
+    # Input mode: "auto" (prefer joystick, keyboard fallback, resume),
+    # "hid" (joystick only) or "keyboard". The startup selection above
+    # establishes the initial objects; the mode can be changed at runtime
+    # via the command file.
+    mode = "auto" if test else source
+    cmd_path = Path(command_file) if command_file else None
 
     period = 1.0 / max(1.0, cfg.rate_hz)
     toggles: Dict[int, bool] = {}
@@ -528,19 +536,21 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool,
     started = time.monotonic()
     last_channels: Optional[List[int]] = None
     next_gamepad_probe = time.monotonic() + 2.0
+    next_cmd_check = time.monotonic()
     writer = StateWriter(Path(state_file)) if state_file else None
 
     def publish(channels: Optional[Sequence[int]], sending: bool,
                 force: bool = False) -> None:
         if writer is None:
             return
-        source = (
+        active_source = (
             "joystick" if gamepad is not None
             else "keyboard" if keyboard is not None
             else None
         )
         device = gamepad.name if gamepad is not None else None
-        writer.update(channels, source, device, sending, cfg.rate_hz, force=force)
+        writer.update(channels, active_source, device, sending, cfg.rate_hz,
+                      input_mode=mode, force=force)
 
     def try_gamepad() -> Optional[Gamepad]:
         try:
@@ -548,9 +558,82 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool,
         except Exception:
             return None
 
+    def try_keyboard() -> Optional[KeyboardInput]:
+        try:
+            kb = KeyboardInput(cfg.keyboard)
+            if last_channels is not None:
+                kb.restore_channels(last_channels)
+            return kb
+        except Exception as exc:
+            print(f"keyboard error: {exc}", file=sys.stderr, flush=True)
+            return None
+
+    def grab_gamepad() -> bool:
+        """Attach a gamepad if one is present; resets transient state."""
+        nonlocal gamepad
+        candidate = try_gamepad()
+        if candidate is None:
+            return False
+        gamepad = candidate
+        toggles.clear()
+        previous_buttons.clear()
+        return True
+
+    def apply_mode(new_mode: str) -> None:
+        """Hot-switch the input mode without restarting the bridge."""
+        nonlocal mode, gamepad, keyboard
+        if new_mode == mode or test:
+            return
+        old = mode
+        mode = new_mode
+        if mode == "keyboard":
+            if gamepad is not None:
+                gamepad.close()
+                gamepad = None
+            if keyboard is None:
+                keyboard = try_keyboard()
+        elif mode == "hid":
+            if keyboard is not None:
+                keyboard.close()
+                keyboard = None
+            if gamepad is None:
+                grab_gamepad()
+        else:  # auto: prefer joystick, keep keyboard as fallback
+            if gamepad is None and grab_gamepad() and keyboard is not None:
+                keyboard.close()
+                keyboard = None
+            if gamepad is None and keyboard is None and cfg.keyboard.enabled:
+                keyboard = try_keyboard()
+        active = (
+            "joystick" if gamepad is not None
+            else "keyboard" if keyboard is not None
+            else "none (RC paused)"
+        )
+        print(f"input mode: {old} -> {mode}; active source: {active}", flush=True)
+        publish(last_channels, active != "none (RC paused)", force=True)
+
+    def poll_command_file() -> None:
+        """Read a runtime input-mode request written by the dashboard/CLI."""
+        if cmd_path is None:
+            return
+        try:
+            raw = cmd_path.read_text(encoding="utf-8").strip()
+        except OSError:
+            return
+        try:
+            desired = json.loads(raw).get("input") if raw.startswith("{") else raw
+        except (ValueError, AttributeError):
+            return
+        desired = {"joystick": "hid"}.get(desired, desired)
+        if desired in ("auto", "hid", "keyboard"):
+            apply_mode(desired)
+
     try:
         while True:
             now = time.monotonic()
+            if now >= next_cmd_check:
+                next_cmd_check = now + 0.5
+                poll_command_file()
             if test:
                 channels = synthetic_channels(now - started)
             elif gamepad is not None:
@@ -561,23 +644,14 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool,
                     gamepad.close()
                     gamepad = None
                     next_gamepad_probe = now + 2.0
-                    if allow_keyboard_fallback and keyboard is None:
-                        try:
-                            keyboard = KeyboardInput(cfg.keyboard)
-                            if last_channels is not None:
-                                keyboard.restore_channels(last_channels)
+                    if mode == "auto" and cfg.keyboard.enabled and keyboard is None:
+                        keyboard = try_keyboard()
+                        if keyboard is not None:
                             print(
                                 "keyboard: enabled (joystick fallback)",
                                 flush=True,
                             )
                             continue
-                        except Exception as kb_exc:
-                            print(
-                                f"keyboard fallback unavailable: {kb_exc}; "
-                                "waiting for joystick reconnect",
-                                file=sys.stderr,
-                                flush=True,
-                            )
                     print(
                         "joystick lost; RC paused (SITL should enter failsafe); "
                         "waiting for reconnect",
@@ -589,27 +663,25 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool,
                 channels = build_channels(cfg, axes, buttons, toggles, previous_buttons)
             elif keyboard is not None:
                 channels = keyboard.poll()
-                if allow_keyboard_fallback and now >= next_gamepad_probe:
+                if mode == "auto" and now >= next_gamepad_probe:
                     next_gamepad_probe = now + 2.0
-                    candidate = try_gamepad()
-                    if candidate is not None:
+                    if grab_gamepad():
                         keyboard.close()
                         keyboard = None
-                        gamepad = candidate
-                        toggles.clear()
-                        previous_buttons.clear()
                         print("gamepad reconnected; RC control restored", flush=True)
                         continue
             else:
-                # No keyboard fallback: stay alive, send nothing, let SITL fail safe.
+                # Nothing to read from: stay alive, send nothing, let SITL
+                # fail safe, and keep probing for the source the mode wants.
                 publish(None, False)
                 if now >= next_gamepad_probe:
                     next_gamepad_probe = now + 2.0
-                    candidate = try_gamepad()
-                    if candidate is not None:
-                        gamepad = candidate
-                        toggles.clear()
-                        previous_buttons.clear()
+                    if mode == "keyboard":
+                        keyboard = try_keyboard()
+                        if keyboard is not None:
+                            print("keyboard: enabled", flush=True)
+                            continue
+                    elif grab_gamepad():
                         print("gamepad reconnected; RC control restored", flush=True)
                         continue
                 time.sleep(0.2)
@@ -641,7 +713,8 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool,
         return 0
     finally:
         if writer is not None:
-            writer.update(None, None, None, False, cfg.rate_hz, force=True)
+            writer.update(None, None, None, False, cfg.rate_hz,
+                          input_mode=mode, force=True)
         link.close()
         if gamepad is not None:
             gamepad.close()
@@ -669,6 +742,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("-v", "--verbose", action="store_true", help="print channels once per second")
     parser.add_argument("--state-file", default=None,
                         help="atomically write current RC state as JSON to this path")
+    parser.add_argument("--command-file", default=None,
+                        help="poll this JSON file for runtime input-mode switches")
     args = parser.parse_args(argv)
 
     if args.list:
@@ -694,7 +769,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return monitor_keyboard(cfg.keyboard)
 
     return run(cfg, test=args.test, once=args.once, verbose=args.verbose,
-               state_file=args.state_file)
+               state_file=args.state_file, command_file=args.command_file)
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -157,18 +158,37 @@ def probe_links() -> dict[str, dict]:
     return links
 
 
+INPUT_MODE_FILE = ROOT / "run" / "input-mode.json"
+
+
 def bridge_input_state() -> dict:
-    """Configured input source plus the active one parsed from the bridge log."""
+    """Selected input mode plus the live source reported by the bridge."""
     configured = None
-    if HID_CONFIG.is_file():
+    # A runtime selection (dashboard / command file) wins over the config.
+    if INPUT_MODE_FILE.is_file():
+        try:
+            configured = json.loads(INPUT_MODE_FILE.read_text(encoding="utf-8")).get("input")
+        except (OSError, ValueError, AttributeError):
+            configured = None
+    if configured is None and HID_CONFIG.is_file():
         try:
             cfg = json.loads(HID_CONFIG.read_text(encoding="utf-8"))
             configured = (cfg.get("keyboard") or {}).get("source")
         except (OSError, json.JSONDecodeError):
             pass
+    if configured == "hid":
+        configured = "joystick"
 
     active = None
     device = None
+    # Prefer the live state file over log archaeology.
+    live = api_channels()
+    if live.get("exists") and live.get("age_ms", 1e9) < 5000:
+        return {
+            "configured": configured,
+            "active": live.get("source"),
+            "device": live.get("device"),
+        }
     # Scan the recent bridge log backwards; the latest marker wins.
     for line in reversed(tail_lines(LOGS / "bridge.log", 300)):
         if "gamepad reconnected" in line:
@@ -218,6 +238,7 @@ def api_channels() -> dict:
         "sending": bool(data.get("sending")),
         "source": data.get("source"),
         "device": data.get("device"),
+        "input_mode": data.get("input_mode"),
         "rate_hz": data.get("rate_hz"),
         "channels": data.get("channels"),
     }
@@ -374,12 +395,23 @@ def api_backup(label: str) -> dict:
 
 
 def api_input(source: str) -> dict:
-    """Restart the bridge with a forced input source (runtime only)."""
+    """Hot-switch the bridge input source via its command file (no restart)."""
     if source not in {"auto", "joystick", "keyboard"}:
         return {"rc": 2, "output": "source must be auto, joystick or keyboard"}
-    rc, out = run_hidctl("restart", "bridge", "--input", source, timeout=90)
+    try:
+        INPUT_MODE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = INPUT_MODE_FILE.with_name(INPUT_MODE_FILE.name + ".tmp")
+        tmp.write_text(json.dumps({"input": source}), encoding="utf-8")
+        os.replace(tmp, INPUT_MODE_FILE)
+    except OSError as exc:
+        return {"rc": 1, "output": f"cannot write {INPUT_MODE_FILE}: {exc}"}
+    live = api_channels()
+    if live.get("exists") and live.get("age_ms", 1e9) < 5000:
+        note = "已切换，桥在 0.5 秒内生效（无需重启）"
+    else:
+        note = "已保存，桥启动后自动采用该输入源"
     STATUS.invalidate()
-    return {"rc": rc, "output": out.strip()}
+    return {"rc": 0, "output": note}
 
 
 def api_restore(name: str) -> dict:
