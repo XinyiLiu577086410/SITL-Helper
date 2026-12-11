@@ -1,0 +1,726 @@
+#!/usr/bin/env python3
+"""Guided mapping-setup sessions driven by the dashboard UI.
+
+One global session at a time.  The joystick wizard runs a background thread
+that polls the gamepad at ~50 Hz and walks a step machine; the UI polls the
+session state and drives it with ready/retry/cancel ops.  The keyboard
+wizard captures bindings with the same global Win32 capture used by the CLI
+wizard, so names always match ``keyboard_input`` validation.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import sys
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT))
+
+import sitlctl  # noqa: E402  (puts scripts/ and .deps/ on sys.path)
+
+from bridge_shm import read_shared_channels  # noqa: E402
+from keyboard_input import (  # noqa: E402
+    KEYBOARD_ACTIONS,
+    capture_combo,
+    normalize_combo,
+    resolve_combo,
+)
+
+
+def _read_raw() -> dict | None:
+    """Latest raw gamepad frame relayed by the bridge; None when unavailable."""
+    data = read_shared_channels()
+    if data is None or data["source"] != "joystick":
+        return None
+    if time.time() - data["ts"] > 1.5:
+        return None
+    if not data["raw_axes"] and not data["raw_buttons"]:
+        return None  # bridge too old to relay raw data
+    return data
+
+SETUP_WAIT_SECONDS = 10.0
+SETUP_HOLD_SECONDS = 1.0
+SETUP_MODE_HOLD_SECONDS = 3.0
+SETUP_AXIS_THRESHOLD = 0.7
+SETUP_KNOB_THRESHOLD = 0.8
+RELEASE_DELTA = 0.25
+RELEASE_WAIT_SECONDS = 5.0
+
+# (step id, label, channel, kind, first direction, second direction, throttle)
+STICK_SPECS = [
+    ("roll", "横滚 Roll", 1, "bipolar", "左", "右", False),
+    ("pitch", "俯仰 Pitch", 2, "bipolar", "上仰", "下俯", False),
+    ("yaw", "偏航 Yaw", 4, "bipolar", "左", "右", False),
+    ("throttle", "油门 Throttle", 3, "bipolar", "最低", "最高", True),
+]
+
+JOY_STEP_TITLES = {
+    "center": "摇杆回中",
+    "knob": "模式旋钮",
+    "swc": "CH6 NAV WP 开关",
+    "swb": "CH5 解锁 ARM 开关",
+    "done": "完成",
+}
+
+KEY_ACTION_LABELS = {
+    "roll_left": "横滚 左", "roll_right": "横滚 右",
+    "pitch_up": "俯仰 上仰", "pitch_down": "俯仰 下俯",
+    "yaw_left": "偏航 左", "yaw_right": "偏航 右",
+    "throttle_up": "油门 增加", "throttle_down": "油门 减少",
+    "arm": "解锁 / 上锁", "nav_wp": "NAV WP 开关",
+    "mode_1": "模式 1 ANGLE", "mode_2": "模式 2 HORIZON",
+    "mode_3": "模式 3 MANUAL", "mode_4": "模式 4 CRUISE",
+    "mode_5": "模式 5 POSHOLD", "mode_6": "模式 6 RTH",
+}
+
+
+class _AxisHoldDetector:
+    """Incrementally detect an axis that crosses ``threshold`` and holds."""
+
+    def __init__(self, baseline, threshold, hold_seconds, exclude=frozenset()):
+        self.baseline = list(baseline)
+        self.threshold = threshold
+        self.hold_seconds = hold_seconds
+        self.exclude = exclude
+        self.deadline = time.monotonic() + SETUP_WAIT_SECONDS
+        self.candidate_axis = None
+        self.candidate_sign = 0
+        self.hold_start = None
+        self.best_axis = None
+        self.best_delta = 0.0
+
+    def update(self, axes):
+        """Return (axis, delta) once held, None while still waiting."""
+        if len(axes) != len(self.baseline):
+            return None
+        deltas = [axes[i] - self.baseline[i] for i in range(len(axes))]
+        candidates = [i for i in range(len(deltas)) if i not in self.exclude]
+        if not candidates:
+            return None
+        axis = max(candidates, key=lambda i: abs(deltas[i]))
+        delta = deltas[axis]
+        self.best_axis, self.best_delta = axis, delta
+        now = time.monotonic()
+        if abs(delta) >= self.threshold:
+            sign = 1 if delta > 0 else -1
+            if axis != self.candidate_axis or sign != self.candidate_sign:
+                self.candidate_axis, self.candidate_sign, self.hold_start = axis, sign, now
+            elif self.hold_start is not None and now - self.hold_start >= self.hold_seconds:
+                return axis, delta
+        else:
+            self.candidate_axis = None
+            self.hold_start = None
+        return None
+
+    @property
+    def expired(self) -> bool:
+        return time.monotonic() >= self.deadline
+
+
+class JoystickWizard:
+    kind = "joystick"
+
+    def __init__(self):
+        self.error = ""
+        frame = _read_raw()
+        if frame is None:
+            self.ok = False
+            self.error = (
+                "桥没有手柄数据：请确认桥在运行、输入源为 auto/手柄，且手柄已插入"
+            )
+            return
+        self.ok = True
+        self.device_name = frame["device"] or "手柄"
+        self._axes: list[float] = list(frame["raw_axes"])
+        self._buttons: list[int] = list(frame["raw_buttons"])
+        self._data_lost = False
+        self.lock = threading.Lock()
+        self.stop_event = threading.Event()
+        self.used_axes: dict[int, str] = {}
+        self.results: dict[str, dict] = {}
+        self.steps = ["center"]
+        for spec_id, label, *_rest in STICK_SPECS:
+            self.steps.append(spec_id)
+        self.steps += ["knob", "swc", "swb", "done"]
+        self.step_index = 0
+        self.phase = "prepare"  # prepare | detect | release | done | failed
+        self.direction = 0  # 0 = first, 1 = second (stick steps)
+        self.pair: list[tuple[int, float]] = []
+        self.attempts = 0
+        self.message = "把所有摇杆回中，然后点击「准备好了」"
+        self.baseline_axes: list[float] = []
+        self.baseline_buttons: list[bool] = []
+        self.center_axes: list[float] = []
+        self.detector: _AxisHoldDetector | None = None
+        self.multi_warn = ""
+        self.release_until = 0.0
+        self.telemetry = {"axis": None, "delta": 0.0, "buttons": [], "axes": []}
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    # ------------------------------------------------------------- ops
+    def op(self, action: str, target: str | None = None) -> tuple[bool, str]:
+        if not self.ok:
+            return False, self.error
+        with self.lock:
+            if action == "cancel":
+                self.stop_event.set()
+                return True, ""
+            if action == "ready" and self.phase == "prepare":
+                self._enter_detect_locked()
+                return True, ""
+            if action == "restart":
+                self._goto_locked(0)
+                return True, ""
+            if action == "goto" and target in self.steps and target != "done":
+                self._goto_locked(self.steps.index(target))
+                return True, ""
+            if (
+                action == "retry"
+                and self.phase in ("failed", "done")
+                and self.steps[self.step_index] != "done"
+            ):
+                self._retry_step_locked()
+                return True, ""
+        return False, "当前状态不接受该操作"
+
+    def _goto_locked(self, index: int) -> None:
+        """Jump to a step, discarding its result and everything after it."""
+        for sid in self.steps[index:]:
+            self.results.pop(sid, None)
+        self.used_axes = {}
+        for spec_id, label, *_rest in STICK_SPECS:
+            if spec_id in self.results:
+                self.used_axes[self.results[spec_id]["axis"]] = label
+        if "knob" in self.results:
+            self.used_axes[self.results["knob"]["axis"]] = "模式旋钮"
+        self.step_index = index
+        self.direction = 0
+        self.pair = []
+        self.attempts = 0
+        step = self.steps[index]
+        if step == "center":
+            self.phase = "prepare"
+            self.message = "把所有摇杆回中，然后点击「准备好了」"
+            self.detector = None
+        elif step in ("knob", "swc", "swb"):
+            self._enter_prepare_locked()
+        else:
+            self._enter_detect_locked()
+
+    def _retry_step_locked(self) -> None:
+        self.attempts = 0
+        step = self.steps[self.step_index]
+        if step == "center":
+            self.phase = "prepare"
+            self.message = "把所有摇杆回中，然后点击「准备好了」"
+        elif step in ("knob", "swc", "swb"):
+            self.used_axes.pop("模式旋钮", None)
+            self.results.pop(step, None)
+            self.direction = 0
+            self._enter_prepare_locked()
+        else:
+            label = next(s[1] for s in STICK_SPECS if s[0] == step)
+            self.used_axes.pop(label, None)
+            self.results.pop(step, None)
+            self.pair = []
+            self.direction = 0
+            self._enter_detect_locked()
+
+    # -------------------------------------------------- state helpers
+    def _current_spec(self):
+        step = self.steps[self.step_index]
+        return next((s for s in STICK_SPECS if s[0] == step), None)
+
+    def _enter_prepare_locked(self) -> None:
+        step = self.steps[self.step_index]
+        self.phase = "prepare"
+        if step == "knob":
+            self.message = "把模式旋钮转到最低档（第 1 档），然后点击「准备好了」"
+        elif step == "swc":
+            self.message = "把 NAV WP 开关拨到「LOW/关」，然后点击「准备好了」"
+        elif step == "swb":
+            self.message = "把 ARM 开关拨到「上锁/未解锁」，然后点击「准备好了」"
+
+    def _enter_detect_locked(self) -> None:
+        step = self.steps[self.step_index]
+        self.baseline_axes = list(self._axes)
+        self.baseline_buttons = [bool(b) for b in self._buttons]
+        self.multi_warn = ""
+        if step == "center":
+            self.center_axes = list(self._axes)
+            self._advance_locked()
+            return
+        if step == "knob":
+            self.phase = "detect"
+            self.detector = _AxisHoldDetector(
+                self.baseline_axes,
+                SETUP_KNOB_THRESHOLD,
+                SETUP_MODE_HOLD_SECONDS,
+                exclude=frozenset(self.used_axes),
+            )
+            self.message = f"现在把旋钮转到最高档（第 6 档），保持约 {SETUP_MODE_HOLD_SECONDS:.0f} 秒"
+            return
+        if step in ("swc", "swb"):
+            self.phase = "detect"
+            self.detector = None
+            high = "HIGH/开" if step == "swc" else "解锁"
+            self.message = f"现在把开关拨到「{high}」位置"
+            return
+        spec = self._current_spec()
+        _id, label, _ch, _kind, first, second, throttle = spec
+        direction = first if self.direction == 0 else second
+        self.phase = "detect"
+        self.detector = _AxisHoldDetector(
+            self.baseline_axes, SETUP_AXIS_THRESHOLD, SETUP_HOLD_SECONDS
+        )
+        verb = "把油门推到" if throttle else "把摇杆向"
+        self.message = f"{label}：{verb}「{direction}」{'位置' if throttle else '打到最大'}，保持约 1 秒"
+
+    def _advance_locked(self) -> None:
+        self.step_index += 1
+        self.direction = 0
+        self.pair = []
+        self.attempts = 0
+        step = self.steps[self.step_index]
+        if step == "done":
+            self.phase = "done"
+            self.message = "全部采集完成，核对结果后点击「校验并保存」"
+            self.detector = None
+        elif step in ("knob", "swc", "swb"):
+            self._enter_prepare_locked()
+        else:
+            self._enter_detect_locked()
+
+    def _fail_attempt_locked(self, reason: str) -> None:
+        self.attempts += 1
+        if self.attempts >= 3:
+            self.phase = "failed"
+            self.message = f"{reason}（连续 3 次失败；点击「重试本步」再来）"
+        else:
+            self.message = f"{reason}（第 {self.attempts}/3 次失败，自动重来）"
+            step = self.steps[self.step_index]
+            if step in ("swc", "swb", "knob"):
+                self._enter_prepare_locked()
+            else:
+                self.pair = []
+                self.direction = 0
+                self.detector = None
+                self.phase = "detect"
+
+    # ---------------------------------------------------------- thread
+    def _run(self) -> None:
+        while not self.stop_event.is_set():
+            frame = _read_raw()
+            with self.lock:
+                if frame is None:
+                    if not self._data_lost:
+                        self._data_lost = True
+                        self.phase = "failed"
+                        self.message = (
+                            "手柄数据中断（桥停了、手柄掉了或输入源被切走）；"
+                            "恢复后点击「重试本步」"
+                        )
+                else:
+                    self._data_lost = False
+                    self._axes = list(frame["raw_axes"])
+                    self._buttons = list(frame["raw_buttons"])
+                    self.device_name = frame["device"] or self.device_name
+                    self._tick_locked(self._axes, self._buttons)
+            time.sleep(0.02)
+
+    def close(self) -> None:
+        self.stop_event.set()
+
+    def _tick_locked(self, axes, buttons) -> None:
+        self.telemetry["axes"] = [round(v, 3) for v in axes]
+        if self.detector is not None:
+            self.detector.update(axes)
+            self.telemetry["axis"] = self.detector.best_axis
+            self.telemetry["delta"] = round(self.detector.best_delta, 3)
+        elif self.baseline_axes:
+            deltas = [axes[i] - self.baseline_axes[i] for i in range(len(self.baseline_axes))]
+            axis = max(range(len(deltas)), key=lambda i: abs(deltas[i]))
+            self.telemetry["axis"] = axis
+            self.telemetry["delta"] = round(deltas[axis], 3)
+        self.telemetry["buttons"] = [
+            i for i, b in enumerate(buttons)
+            if i < len(self.baseline_buttons) and bool(b) != self.baseline_buttons[i]
+        ]
+
+        if self.phase == "release":
+            released = bool(self.center_axes) and all(
+                abs(axes[i] - self.center_axes[i]) < RELEASE_DELTA
+                for i in range(min(len(axes), len(self.center_axes)))
+            )
+            if released:
+                if self.direction == 0:
+                    self.direction = 1
+                    self._enter_detect_locked()
+                else:
+                    self._advance_locked()
+            elif time.monotonic() > self.release_until:
+                if self.direction == 0:
+                    self._fail_attempt_locked("没有松开摇杆")
+                else:
+                    self._advance_locked()  # slow release; proceed anyway
+            return
+        if self.phase != "detect":
+            return
+
+        step = self.steps[self.step_index]
+        if step == "knob":
+            if self.detector is None:
+                self._enter_detect_locked()
+                return
+            found = self.detector.update(axes)
+            if found:
+                axis, delta = found
+                self.used_axes[axis] = "模式旋钮"
+                self.results["knob"] = {"axis": axis, "reverse": delta < 0}
+                self._advance_locked()
+            elif self.detector.expired:
+                self._fail_attempt_locked("没有检测到最低档到最高档的移动")
+            return
+        if step in ("swc", "swb"):
+            changed = [
+                i for i, b in enumerate(buttons)
+                if i < len(self.baseline_buttons) and bool(b) != self.baseline_buttons[i]
+            ]
+            if len(changed) == 1:
+                button = changed[0]
+                if step == "swb" and self.results.get("swc", {}).get("button") == button:
+                    self._fail_attempt_locked(
+                        f"ARM 与 NAV WP 撞在同一个 button {button}，请换一个开关"
+                    )
+                    return
+                inverted = not bool(buttons[button])
+                self.results[step] = {"button": button, "inverted": inverted}
+                self._advance_locked()
+            elif len(changed) > 1:
+                self.multi_warn = f"多个按钮同时变化 {changed}；只拨动一个开关"
+            else:
+                self.multi_warn = ""
+            return
+        # stick direction step
+        if self.detector is None:
+            self._enter_detect_locked()
+            return
+        found = self.detector.update(axes)
+        if not found:
+            if self.detector.expired:
+                self._fail_attempt_locked("没有检测到有效移动")
+            return
+        axis, delta = found
+        self.pair.append((axis, delta))
+        if self.direction == 0:
+            self.phase = "release"
+            self.release_until = time.monotonic() + RELEASE_WAIT_SECONDS
+            self.message = "已检测到！请松开摇杆回中…"
+            return
+        axis1, delta1 = self.pair[0]
+        spec = self._current_spec()
+        _id, label, channel, kind, _first, _second, _throttle = spec
+        if axis1 != axis:
+            self._fail_attempt_locked(f"两个方向落在不同轴（axis {axis1} / axis {axis}）")
+            return
+        if delta1 * delta >= 0:
+            self._fail_attempt_locked("两个方向没有形成正/负反向")
+            return
+        if axis1 in self.used_axes:
+            self._fail_attempt_locked(f"axis {axis1} 已被「{self.used_axes[axis1]}」占用")
+            return
+        self.used_axes[axis1] = label
+        self.results[step] = {
+            "axis": axis1,
+            "channel": channel,
+            "kind": kind,
+            "reverse": delta1 > 0,  # first direction is the low-PWM end
+        }
+        self.direction = 1
+        self.phase = "release"
+        self.release_until = time.monotonic() + RELEASE_WAIT_SECONDS
+        self.message = f"{label} 采集完成，请松开摇杆回中…"
+
+    # ----------------------------------------------------------- state
+    def state(self) -> dict:
+        with self.lock:
+            step = self.steps[self.step_index]
+            spec = self._current_spec()
+            steps_view = []
+            for index, sid in enumerate(self.steps):
+                if sid == "done":
+                    continue
+                title = JOY_STEP_TITLES.get(sid)
+                if title is None:
+                    title = next(s[1] for s in STICK_SPECS if s[0] == sid)
+                status = "pending"
+                if index < self.step_index:
+                    status = "done"
+                elif index == self.step_index:
+                    status = "failed" if self.phase == "failed" else "active"
+                steps_view.append({"id": sid, "title": title, "status": status})
+            prompt = self.message
+            if spec is not None and self.phase == "detect":
+                _id, label, _ch, _kind, first, second, throttle = spec
+                direction = first if self.direction == 0 else second
+                verb = "把油门推到" if throttle else "把摇杆向"
+                suffix = "位置" if throttle else "打到最大"
+                prompt = f"{label}：{verb}「{direction}」{suffix}，保持约 1 秒"
+            result_rows = []
+            for spec_id, label, channel, kind, _f, _s, _t in STICK_SPECS:
+                r = self.results.get(spec_id)
+                if r:
+                    result_rows.append(
+                        f"CH{channel} {label}：axis {r['axis']}（{kind}，{'反向' if r['reverse'] else '正向'}）"
+                    )
+            axis_map = {}
+            for spec_id, _label, _ch, kind, _f, _s, _t in STICK_SPECS:
+                r = self.results.get(spec_id)
+                if r:
+                    axis_map[spec_id] = {
+                        "axis": r["axis"],
+                        "reverse": r["reverse"],
+                        "unipolar": kind == "unipolar",
+                    }
+            if "knob" in self.results:
+                r = self.results["knob"]
+                result_rows.append(f"CH8 模式旋钮：axis {r['axis']}（6 档，{'反向' if r['reverse'] else '正向'}）")
+            if "swc" in self.results:
+                result_rows.append(f"CH6 NAV WP：button {self.results['swc']['button']}")
+            if "swb" in self.results:
+                result_rows.append(f"CH5 ARM：button {self.results['swb']['button']}")
+            return {
+                "kind": self.kind,
+                "device": self.device_name,
+                "steps": steps_view,
+                "step": step,
+                "phase": self.phase,
+                "direction": self.direction,
+                "attempts": self.attempts,
+                "prompt": prompt,
+                "warn": self.multi_warn,
+                "telemetry": dict(self.telemetry),
+                "axis_map": axis_map,
+                "results": result_rows,
+                "can_save": step == "done" and self.phase == "done",
+            }
+
+    def build_config_text(self) -> str:
+        with self.lock:
+            if not (self.steps[self.step_index] == "done" and self.phase == "done"):
+                raise RuntimeError("采集尚未完成")
+            detected = [
+                (r["channel"], r["axis"], r["kind"], r["reverse"])
+                for r in (self.results[s[0]] for s in STICK_SPECS)
+            ]
+            knob = (self.results["knob"]["axis"], self.results["knob"]["reverse"])
+            swc = (self.results["swc"]["button"], self.results["swc"]["inverted"])
+            swb = (self.results["swb"]["button"], self.results["swb"]["inverted"])
+            try:
+                data = json.loads(sitlctl.HID_CONFIG.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data = {}
+            data = sitlctl.build_joystick_config(data, self.device_name, detected, knob, swc, swb)
+            return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
+class KeyboardWizard:
+    kind = "keyboard"
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.stop_event = threading.Event()
+        self.keys: dict[str, str] = {}
+        self.errors: dict[str, str] = {}
+        self.capturing: str | None = None
+        self.capture_deadline = 0.0
+        self._load_existing()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.capture_request: str | None = None
+        self.thread.start()
+
+    def _load_existing(self) -> None:
+        try:
+            data = json.loads(sitlctl.HID_CONFIG.read_text(encoding="utf-8"))
+            existing = ((data.get("keyboard") or {}).get("keys") or {})
+            self.keys = {str(k): str(v) for k, v in existing.items()}
+        except (OSError, ValueError):
+            self.keys = {}
+
+    def op(self, action: str, target: str | None = None) -> tuple[bool, str]:
+        with self.lock:
+            if action == "cancel":
+                self.stop_event.set()
+                return True, ""
+            if action == "restart":
+                self._load_existing()
+                self.errors.clear()
+                return True, ""
+            if action == "capture":
+                if target not in KEYBOARD_ACTIONS:
+                    return False, "未知动作"
+                if self.capturing is not None:
+                    return False, "正在采集其他按键"
+                self.capturing = target
+                self.errors.pop(target, None)
+                self.capture_request = target
+                self.capture_deadline = time.monotonic() + 30.0
+                return True, ""
+            if action == "clear":
+                if target not in KEYBOARD_ACTIONS:
+                    return False, "未知动作"
+                self.keys.pop(target, None)
+                self.errors.pop(target, None)
+                return True, ""
+        return False, "当前状态不接受该操作"
+
+    def _run(self) -> None:
+        while not self.stop_event.is_set():
+            with self.lock:
+                action = self.capture_request
+                self.capture_request = None
+            if action is None:
+                time.sleep(0.05)
+                continue
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                captured = capture_combo(30.0)
+            with self.lock:
+                self.capturing = None
+                if captured is None:
+                    self.errors[action] = "超时，没有捕获到按键"
+                    continue
+                try:
+                    canonical = normalize_combo(captured)
+                    resolve_combo(canonical)
+                except ValueError as exc:
+                    self.errors[action] = str(exc)
+                    continue
+                owner = next(
+                    (a for a, k in self.keys.items()
+                     if a != action and _canonical_or_none(k) == canonical),
+                    None,
+                )
+                if owner is not None:
+                    label = KEY_ACTION_LABELS.get(owner, owner)
+                    self.errors[action] = f"按键 {canonical!r} 已被「{label}」占用"
+                    continue
+                self.keys[action] = canonical
+
+    def state(self) -> dict:
+        with self.lock:
+            rows = []
+            for action in KEYBOARD_ACTIONS:
+                rows.append({
+                    "action": action,
+                    "label": KEY_ACTION_LABELS.get(action, action),
+                    "key": self.keys.get(action, ""),
+                    "error": self.errors.get(action, ""),
+                    "capturing": self.capturing == action,
+                })
+            done = sum(1 for a in KEYBOARD_ACTIONS if a in self.keys)
+            return {
+                "kind": self.kind,
+                "rows": rows,
+                "done_count": done,
+                "total": len(KEYBOARD_ACTIONS),
+                "capturing": self.capturing,
+                "can_save": done == len(KEYBOARD_ACTIONS),
+            }
+
+    def build_config_text(self) -> str:
+        with self.lock:
+            missing = [a for a in KEYBOARD_ACTIONS if a not in self.keys]
+            if missing:
+                raise RuntimeError("还缺按键：" + "、".join(missing))
+            try:
+                data = json.loads(sitlctl.HID_CONFIG.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data = {}
+            keyboard = data.get("keyboard")
+            if not isinstance(keyboard, dict):
+                keyboard = {}
+            keyboard["keys"] = dict(self.keys)
+            keyboard.setdefault("enabled", True)
+            keyboard.setdefault("source", "auto")
+            keyboard.setdefault("foreground_only", True)
+            keyboard.setdefault("window_process", "X-Plane.exe")
+            data["keyboard"] = keyboard
+            return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+    def close(self) -> None:
+        self.stop_event.set()
+
+
+def _canonical_or_none(key: str) -> str | None:
+    try:
+        return normalize_combo(key)
+    except ValueError:
+        return None
+
+
+_session_lock = threading.Lock()
+_session: JoystickWizard | KeyboardWizard | None = None
+
+
+def start(kind: str) -> tuple[bool, str]:
+    global _session
+    with _session_lock:
+        if _session is not None:
+            _session.close()
+            _session = None
+        if kind == "joystick":
+            _session = JoystickWizard()
+            if not _session.ok:
+                error = _session.error
+                _session = None
+                return False, error
+        elif kind == "keyboard":
+            _session = KeyboardWizard()
+        else:
+            return False, "未知向导类型"
+        return True, ""
+
+
+def state() -> dict:
+    with _session_lock:
+        session = _session
+    if session is None:
+        return {"active": False}
+    data = session.state()
+    data["active"] = True
+    return data
+
+
+def op(payload: dict) -> tuple[bool, str]:
+    with _session_lock:
+        session = _session
+    if session is None:
+        return False, "向导未在运行"
+    action = str(payload.get("op", ""))
+    target = payload.get("action")
+    return session.op(action, target)
+
+
+def build_text() -> str:
+    with _session_lock:
+        session = _session
+    if session is None:
+        raise RuntimeError("向导未在运行")
+    return session.build_config_text()
+
+
+def cancel() -> None:
+    global _session
+    with _session_lock:
+        session = _session
+        _session = None
+    if session is not None:
+        session.close()

@@ -9,11 +9,11 @@ const CHANNEL_LABELS = {
   2: "Pitch 俯仰",
   3: "Throttle 油门",
   4: "Yaw 偏航",
-  5: "旋钮三档指示",
+  5: "SWB → ARM 解锁",
   6: "SWC → NAV WP",
-  7: "SWB → ARM 解锁",
+  7: "未使用",
   8: "六段模式",
-  9: "NAV LAUNCH（常高）",
+  9: "未使用",
 };
 const MODE_NAMES = ["ANGLE", "HORIZON", "MANUAL", "NAV CRUISE", "NAV POSHOLD", "NAV RTH"];
 const KEY_ACTION_LABELS = {
@@ -31,7 +31,7 @@ const ACTION_TO_CHANNEL = {
   pitch_up: 2, pitch_down: 2,
   throttle_up: 3, throttle_down: 3,
   yaw_left: 4, yaw_right: 4,
-  nav_wp: 6, arm: 7,
+  arm: 5, nav_wp: 6,
   mode_1: 8, mode_2: 8, mode_3: 8,
   mode_4: 8, mode_5: 8, mode_6: 8,
 };
@@ -179,15 +179,57 @@ function renderStatus(s) {
   // input source: diagram node + switcher chips
   const input = s.input || {};
   const srcNames = { joystick: "手柄", keyboard: "键盘", auto: "自动" };
-  $("#hid-source").textContent = input.active
+  setHidSource(input.active
     ? `当前输入：${srcNames[input.active] || input.active}${input.device ? ` · ${input.device}` : ""}`
-    : "当前输入：—";
+    : "当前输入：—");
   $$("[data-input]").forEach((chip) => {
     const v = chip.dataset.input;
     chip.classList.toggle("active", v === (input.configured || "auto"));
     chip.classList.toggle("live", v === input.active);
   });
+  updateInputLamps(bridge.running, input.active, true, input.configured);
 }
+
+/* per-device presence lamps: green = live source with signal,
+   yellow = live but not sending, red = wanted but device missing,
+   gray = not wanted / bridge down. */
+function updateInputLamps(bridgeLive, source, sending, mode) {
+  const joy = $("#lamp-joystick"), kbd = $("#lamp-keyboard");
+  if (!joy || !kbd) return;
+  mode = { joystick: "hid" }[mode] || mode || "auto";
+  const set = (el, st) => { el.className = "dev-lamp" + (st ? ` ${st}` : ""); };
+  if (!bridgeLive) { set(joy); set(kbd); return; }
+  const joyActive = source === "joystick";
+  const kbdActive = source === "keyboard";
+  const joyWanted = mode === "hid" || mode === "auto";
+  const kbdWanted = mode === "keyboard" || (mode === "auto" && !joyActive);
+  set(joy, joyActive ? (sending ? "on" : "warn") : joyWanted ? "bad" : "");
+  set(kbd, kbdActive ? (sending ? "on" : "warn") : kbdWanted ? "bad" : "");
+}
+
+/* diagram hid-source line: clamp long device names, click to expand */
+let hidSourceExpanded = false;
+const HID_SOURCE_LIMIT = 22;
+
+function setHidSource(full) {
+  const el = $("#hid-source");
+  if (!el) return;
+  el.dataset.full = full;
+  if (!hidSourceExpanded && full.length > HID_SOURCE_LIMIT) {
+    el.textContent = full.slice(0, HID_SOURCE_LIMIT) + "…";
+    el.classList.add("clamped");
+  } else {
+    el.textContent = full;
+    el.classList.remove("clamped");
+  }
+}
+
+$("#hid-source").addEventListener("click", () => {
+  const el = $("#hid-source");
+  if (!el || (el.dataset.full || "").length <= HID_SOURCE_LIMIT) return;
+  hidSourceExpanded = !hidSourceExpanded;
+  setHidSource(el.dataset.full);
+});
 
 function card(cardSel, bodySel, state, html, paths = []) {
   const dot = $(cardSel)?.querySelector(".dot");
@@ -322,6 +364,7 @@ async function loadConfig() {
     mtbody.innerHTML = "";
     modes.forEach((m, i) => {
       const tr = document.createElement("tr");
+      tr.dataset.modeIdx = String(i + 1);
       const key = (kb.keys || {})[`mode_${i + 1}`];
       tr.innerHTML = `<td>${i + 1}</td><td class="mono">${m.pwm}</td><td></td><td></td>`;
       tr.children[2].textContent = m.name;
@@ -357,21 +400,42 @@ function keysByChannel(keys) {
     const ch = ACTION_TO_CHANNEL[action];
     if (!ch) continue;
     grouped[ch] = grouped[ch] || [];
-    grouped[ch].push(
-      `<span class="kbd-item">${KEY_ACTION_LABELS[action] || action} <kbd class="key"></kbd></span>`
-    );
+    if (action.startsWith("mode_")) {
+      // mode keys render as a capsule; the numeric key is kept in the tooltip
+      const idx = Number(action.slice(5));
+      grouped[ch].push(
+        `<kbd class="key mode-cap" data-mode-idx="${idx}">${KEY_ACTION_LABELS[action] || action}</kbd>`
+      );
+    } else if (action === "arm" || action === "nav_wp") {
+      // toggle switches render as red/green state capsules
+      grouped[ch].push(
+        `<kbd class="key sw-cap" data-sw-action="${action}" data-sw-channel="${ch}">${KEY_ACTION_LABELS[action] || action}</kbd>`
+      );
+    } else {
+      grouped[ch].push(
+        `<span class="kbd-item">${KEY_ACTION_LABELS[action] || action} <kbd class="key"></kbd></span>`
+      );
+    }
   }
   // fill key names safely (no HTML injection from config)
   const result = {};
   for (const [ch, items] of Object.entries(grouped)) {
     const div = document.createElement("div");
     div.innerHTML = items.join(" ");
-    const kbdEls = div.querySelectorAll("kbd");
+    const kbdEls = div.querySelectorAll("kbd:not(.mode-cap):not(.sw-cap)");
     // assign in the same order as entries were pushed
     const actionKeys = Object.entries(keys)
-      .filter(([a]) => ACTION_TO_CHANNEL[a] === Number(ch))
+      .filter(([a]) => ACTION_TO_CHANNEL[a] === Number(ch) && !a.startsWith("mode_"))
       .map(([, k]) => k);
     kbdEls.forEach((el, i) => { el.textContent = actionKeys[i] ?? ""; });
+    div.querySelectorAll(".mode-cap").forEach((el) => {
+      const key = (keys || {})[`mode_${el.dataset.modeIdx}`];
+      if (key) el.title = `按键：${key}`;
+    });
+    div.querySelectorAll(".sw-cap").forEach((el) => {
+      const key = (keys || {})[el.dataset.swAction];
+      if (key) el.title = `按键：${key}`;
+    });
     result[ch] = div.innerHTML;
   }
   return result;
@@ -456,12 +520,13 @@ $$("[data-action]").forEach((btn) => {
 $$(".tab").forEach((tab) => {
   tab.addEventListener("click", () => {
     $$(".tab").forEach((t) => t.classList.toggle("active", t === tab));
-    for (const pane of ["logs", "settings", "doctor", "backups"]) {
+    for (const pane of ["logs", "settings", "doctor", "backups", "profiles"]) {
       $(`#pane-${pane}`).classList.toggle("hidden", pane !== tab.dataset.tab);
     }
     if (tab.dataset.tab === "logs") refreshLogs();
     if (tab.dataset.tab === "backups") refreshBackups();
     if (tab.dataset.tab === "settings") refreshSettings();
+    if (tab.dataset.tab === "profiles") refreshProfiles();
   });
 });
 
@@ -593,11 +658,19 @@ $("#doctor-run").addEventListener("click", runDoctor);
 $("#backups-refresh").addEventListener("click", refreshBackups);
 
 /* ==================== profiles (config schemes) ==================== */
-async function refreshProfiles() {
+const PROFILE_UI = {
+  full: {
+    dir: "#profiles-dir", table: "#profiles-table tbody",
+    name: "#profile-name", save: "#profile-save-as", refresh: "#profiles-refresh",
+  },
+};
+
+async function refreshProfiles(kind = "full") {
+  const ui = PROFILE_UI[kind];
   try {
     const data = await api("/api/profiles");
-    $("#profiles-dir").textContent = data.dir ? `目录：${data.dir}` : "";
-    const tbody = $("#profiles-table tbody");
+    $(ui.dir).textContent = data.dir ? `目录：${data.dir}` : "";
+    const tbody = $(ui.table);
     tbody.innerHTML = "";
     if (!data.profiles || !data.profiles.length) {
       tbody.innerHTML = `<tr><td colspan="5" class="hint">还没有方案，用上面的输入框把当前配置另存一份</td></tr>`;
@@ -614,12 +687,14 @@ async function refreshProfiles() {
       tr.children[0].textContent = p.name;
       tr.children[1].textContent = p.mtime;
       tr.children[2].textContent = `${(p.size / 1024).toFixed(1)} KB`;
-      tr.children[3].innerHTML = p.valid
-        ? `<span class="badge-ok">有效</span>`
-        : `<span class="badge-bad" title="">JSON 错误</span>`;
+      tr.children[3].innerHTML = p.current
+        ? `<span class="badge-current">当前生效</span>`
+        : p.valid
+          ? `<span class="badge-ok">完好</span>`
+          : `<span class="badge-bad" title="">JSON 错误</span>`;
       if (!p.valid) tr.children[3].firstChild.title = p.error || "";
       tr.querySelectorAll("button").forEach((btn) => {
-        btn.addEventListener("click", () => onProfileOp(btn.dataset.op, p.name));
+        btn.addEventListener("click", () => onProfileOp(btn.dataset.op, p.name, kind));
       });
       tbody.appendChild(tr);
     }
@@ -628,8 +703,8 @@ async function refreshProfiles() {
   }
 }
 
-async function onProfileOp(op, name) {
-  let payload = { op, name };
+async function onProfileOp(op, name, kind = "full") {
+  let payload = { op, name, kind };
   if (op === "apply") {
     if (!confirm(`把方案「${name}」设为当前配置？\n\n当前配置会先自动备份，bridge 运行中将重启生效（RC 短暂中断）。`)) return;
   } else if (op === "rename") {
@@ -641,7 +716,7 @@ async function onProfileOp(op, name) {
   }
   const result = await postJson("/api/profiles", payload);
   if (result) toast(result.output || "", result.rc !== 0);
-  refreshProfiles();
+  refreshProfiles(kind);
 }
 
 async function postJson(path, payload) {
@@ -657,19 +732,22 @@ async function postJson(path, payload) {
   }
 }
 
-$("#profile-save-as").addEventListener("click", async () => {
-  const name = $("#profile-name").value.trim();
-  if (!name) { toast("先输入方案名", true); return; }
-  let result = await postJson("/api/profiles", { op: "save_as", name });
-  if (result && result.rc === 3) {
-    if (!confirm(`方案「${name}」已存在，覆盖？`)) return;
-    result = await postJson("/api/profiles", { op: "save_as", name, overwrite: true });
-  }
-  if (result) toast(result.output || "", result.rc !== 0);
-  if (result && result.rc === 0) $("#profile-name").value = "";
-  refreshProfiles();
+Object.entries(PROFILE_UI).forEach(([kind, ui]) => {
+  $(ui.save).addEventListener("click", async () => {
+    const input = $(ui.name);
+    const name = input.value.trim();
+    if (!name) { toast("先输入方案名", true); return; }
+    let result = await postJson("/api/profiles", { op: "save_as", name, kind });
+    if (result && result.rc === 3) {
+      if (!confirm(`方案「${name}」已存在，覆盖？`)) return;
+      result = await postJson("/api/profiles", { op: "save_as", name, kind, overwrite: true });
+    }
+    if (result) toast(result.output || "", result.rc !== 0);
+    if (result && result.rc === 0) input.value = "";
+    refreshProfiles(kind);
+  });
+  $(ui.refresh).addEventListener("click", () => refreshProfiles(kind));
 });
-$("#profiles-refresh").addEventListener("click", refreshProfiles);
 
 /* ==================== mapping editor ==================== */
 let editorDraft = null;
@@ -1061,6 +1139,75 @@ $$("#editor-overlay [data-add]").forEach((btn) => {
   });
 });
 
+/* ---------------- gimbal (stick) view ---------------- */
+// Mode 2 layout: left gimbal = yaw (CH4) + throttle (CH3),
+// right gimbal = roll (CH1) + pitch (CH2).  The dot tracks the physical
+// stick: pull back (nose-up, low CH2) = dot down, push forward = dot up.
+const GIMBAL_DEFS = [
+  { label: "偏航 / 油门", xCh: 3, yCh: 2, yInvert: false },
+  { label: "横滚 / 俯仰", xCh: 0, yCh: 1, yInvert: false },
+];
+
+function buildGimbals(container) {
+  container.innerHTML = "";
+  container._dots = [];
+  for (const def of GIMBAL_DEFS) {
+    const wrap = document.createElement("div");
+    wrap.className = "gimbal";
+    const box = document.createElement("div");
+    box.className = "gimbal-box";
+    box.innerHTML = '<i class="cross-h"></i><i class="cross-v"></i><b class="gimbal-dot"></b>';
+    const label = document.createElement("span");
+    label.className = "gimbal-label";
+    label.textContent = def.label;
+    const vals = document.createElement("span");
+    vals.className = "gimbal-vals";
+    vals.textContent = "—";
+    wrap.append(box, label, vals);
+    container.appendChild(wrap);
+    container._dots.push({ dot: box.querySelector(".gimbal-dot"), vals, def });
+  }
+}
+
+function updateGimbals(channels) {
+  // .wiz-joy is driven by the wizard's own raw-axis telemetry instead
+  $$(".gimbals:not(.wiz-joy)").forEach((container) => {
+    if (!container._dots) buildGimbals(container);
+    container.classList.toggle("stale", !channels);
+    for (const { dot, vals, def } of container._dots) {
+      const live = channels && typeof channels[def.xCh] === "number" && typeof channels[def.yCh] === "number";
+      const xPwm = live ? channels[def.xCh] : 1500;
+      const yPwm = live ? channels[def.yCh] : 1500;
+      const xPct = Math.max(0, Math.min(100, (xPwm - 1000) / 10));
+      let yPct = Math.max(0, Math.min(100, (yPwm - 1000) / 10));
+      if (def.yInvert) yPct = 100 - yPct;
+      dot.style.left = xPct + "%";
+      dot.style.top = 100 - yPct + "%";
+      vals.textContent = live ? `${xPwm} · ${yPwm}` : "—";
+    }
+  });
+}
+
+/* active flight mode (CH8 detent) → green capsule / table row */
+function updateModeHighlight(channels) {
+  let idx = null;
+  if (channels && typeof channels[7] === "number") {
+    const d = Math.round((channels[7] - 1000) / 200) + 1;
+    if (d >= 1 && d <= 6) idx = d;
+  }
+  $$(".mode-cap").forEach((el) =>
+    el.classList.toggle("active", Number(el.dataset.modeIdx) === idx));
+  $$("#mode-table tr[data-mode-idx]").forEach((tr) =>
+    tr.classList.toggle("mode-active", Number(tr.dataset.modeIdx) === idx));
+  // ARM / NAV WP switches → red/green state capsules
+  $$(".sw-cap").forEach((el) => {
+    const ch = Number(el.dataset.swChannel);
+    const on = !!(channels && typeof channels[ch - 1] === "number" && channels[ch - 1] >= 1500);
+    el.classList.toggle("on", !!(channels && channels[ch - 1] !== undefined) && on);
+    el.classList.toggle("off", !channels || channels[ch - 1] === undefined ? false : !on);
+  });
+}
+
 /* ---------------- live channel values ---------------- */
 // Poll the state file published by hid2msp.py (--state-file) and update the
 // "实时值" column in the unified channel table. No UART involved.
@@ -1076,12 +1223,17 @@ async function refreshChannels() {
   // reflect the live input source faster than the 2.5 s status poll
   if (data.exists && data.age_ms < 1500) {
     const srcNames = { joystick: "手柄", keyboard: "键盘" };
-    $("#hid-source").textContent = data.source
+    setHidSource(data.source
       ? `当前输入：${srcNames[data.source] || data.source}${data.device ? ` · ${data.device}` : ""}`
-      : "当前输入：—";
+      : "当前输入：—");
     $$("[data-input]").forEach((c) =>
       c.classList.toggle("live", c.dataset.input === data.source));
+    updateInputLamps(true, data.source, data.sending, data.input_mode);
+  } else {
+    updateInputLamps(false);
   }
+  updateGimbals(live ? data.channels : null);
+  updateModeHighlight(live ? data.channels : null);
   if (!cells.length) return;
   for (const el of cells) {
     const ch = Number(el.dataset.ch);
@@ -1107,7 +1259,260 @@ refreshLogs();
 refreshChannels();
 refreshProfiles();
 setInterval(refreshStatus, 2500);
-setInterval(refreshChannels, 500);
+setInterval(refreshChannels, 50);
 setInterval(() => {
   if ($("#log-follow").checked && !$("#pane-logs").classList.contains("hidden")) refreshLogs();
 }, 2000);
+
+/* ---------------- setup wizard ---------------- */
+let wizardTab = "joystick";
+let wizardTimer = null;
+
+async function wizardOp(payload) {
+  try {
+    return await api("/api/wizard", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (exc) {
+    return { rc: 1, output: String(exc) };
+  }
+}
+
+function wizardShow(el, visible) { el.classList.toggle("hidden", !visible); }
+
+async function wizardStart(kind) {
+  const r = await wizardOp({ op: "start", kind });
+  if (r.rc !== 0) {
+    toast(`向导启动失败：${r.output}`, true);
+    $("#wizard-prompt").textContent = `启动失败：${r.output}`;
+  }
+}
+
+async function openWizard() {
+  $("#wizard-overlay").classList.remove("hidden");
+  switchWizardTab(wizardTab, true);
+  if (wizardTimer === null) {
+    wizardTimer = setInterval(refreshWizard, 100);
+    refreshWizard();
+  }
+}
+
+async function closeWizard(cancel = true) {
+  if (cancel) await wizardOp({ op: "cancel" });
+  $("#wizard-overlay").classList.add("hidden");
+  if (wizardTimer !== null) {
+    clearInterval(wizardTimer);
+    wizardTimer = null;
+  }
+}
+
+function switchWizardTab(tab, forceStart = false) {
+  wizardTab = tab;
+  $$(".wizard-tab").forEach((c) => c.classList.toggle("active", c.dataset.wtab === tab));
+  wizardShow($("#wizard-joy"), tab === "joystick");
+  wizardShow($("#wizard-kbd"), tab === "keyboard");
+  if (forceStart) wizardStart(tab);
+}
+
+async function refreshWizard() {
+  let st;
+  try {
+    st = await api("/api/wizard");
+  } catch {
+    return;
+  }
+  if (!st.active) {
+    $("#wizard-prompt").textContent =
+      wizardTab === "joystick"
+        ? "插好手柄后点击「开始向导」"
+        : "点击「开始向导」";
+    wizardShow($("#wizard-start"), true);
+    wizardShow($("#wizard-ready"), false);
+    wizardShow($("#wizard-retry"), false);
+    wizardShow($("#wizard-restart"), false);
+    wizardShow($("#wizard-save"), false);
+    return;
+  }
+  if (st.kind === "joystick") renderJoyWizard(st);
+  else renderKbdWizard(st);
+}
+
+function renderJoyWizard(st) {
+  $("#wizard-device").textContent = st.device ? `设备：${st.device}` : "";
+  renderWizGimbals(st);
+  const steps = $("#wizard-steps");
+  if (!steps._bound) {
+    steps._bound = true;
+    steps.addEventListener("click", (e) => {
+      const li = e.target.closest("li[data-step]");
+      if (li) wizardOp({ op: "goto", action: li.dataset.step });
+    });
+  }
+  // Rebuilding the list every poll would swallow clicks; only re-render on change.
+  const sig = st.steps.map((s) => `${s.id}:${s.status}`).join();
+  if (steps._sig !== sig) {
+    steps._sig = sig;
+    steps.innerHTML = "";
+    for (const s of st.steps) {
+      const li = document.createElement("li");
+      li.className = s.status;
+      li.dataset.step = s.id;
+      li.title = "点击从此步重做（该步及之后的结果作废）";
+      const dot = document.createElement("span");
+      dot.className = "step-dot";
+      const text = document.createElement("span");
+      text.textContent = s.title;
+      li.append(dot, text);
+      steps.appendChild(li);
+    }
+  }
+  $("#wizard-prompt").textContent = st.prompt || "";
+  const t = st.telemetry || {};
+  const delta = typeof t.delta === "number" ? t.delta : 0;
+  $("#wizard-meter-label").textContent =
+    t.axis === null || t.axis === undefined
+      ? "最强轴：—"
+      : `最强轴：axis ${t.axis}（${delta >= 0 ? "+" : ""}${delta.toFixed(2)}）`;
+  const fill = $("#wizard-meter-fill");
+  const pct = Math.max(-100, Math.min(100, delta * 100));
+  if (pct >= 0) {
+    fill.style.left = "50%";
+    fill.style.width = pct / 2 + "%";
+  } else {
+    fill.style.left = 50 + pct / 2 + "%";
+    fill.style.width = -pct / 2 + "%";
+  }
+  $("#wizard-warn").textContent = st.warn || "";
+  $("#wizard-results").textContent = (st.results || []).join("\n");
+  $("#wizard-status").textContent =
+    st.phase === "failed" ? "本步失败，可重试" :
+    st.phase === "done" ? "采集完成" :
+    st.attempts > 0 ? `第 ${st.attempts + 1} 次尝试` : "";
+  wizardShow($("#wizard-start"), false);
+  wizardShow($("#wizard-ready"), st.phase === "prepare");
+  wizardShow($("#wizard-retry"), st.phase === "failed");
+  wizardShow($("#wizard-restart"), true);
+  wizardShow($("#wizard-save"), !!st.can_save);
+}
+
+/* wizard joystick gimbals: driven by the wizard's own raw axis telemetry,
+   mapped through the axes detected so far (undetected = dimmed). */
+const WIZ_GIMBAL_DEFS = [
+  { label: "偏航 / 油门", xKey: "yaw", yKey: "throttle", yInvert: false },
+  { label: "横滚 / 俯仰", xKey: "roll", yKey: "pitch", yInvert: false },
+];
+
+function renderWizGimbals(st) {
+  const container = $("#gimbals-wiz-joy");
+  if (!container) return;
+  if (!container._items) {
+    container.innerHTML = "";
+    container._items = WIZ_GIMBAL_DEFS.map((def) => {
+      const wrap = document.createElement("div");
+      wrap.className = "gimbal stale";
+      const box = document.createElement("div");
+      box.className = "gimbal-box";
+      box.innerHTML = '<i class="cross-h"></i><i class="cross-v"></i><b class="gimbal-dot"></b>';
+      const label = document.createElement("span");
+      label.className = "gimbal-label";
+      label.textContent = def.label;
+      const vals = document.createElement("span");
+      vals.className = "gimbal-vals";
+      vals.textContent = "待采集";
+      wrap.append(box, label, vals);
+      container.appendChild(wrap);
+      return { wrap, dot: box.querySelector(".gimbal-dot"), vals, def };
+    });
+  }
+  const axes = (st.telemetry && st.telemetry.axes) || [];
+  const am = st.axis_map || {};
+  const pos = (key, invert, unipolar) => {
+    const m = am[key];
+    if (!m || typeof axes[m.axis] !== "number") return null;
+    const sign = m.reverse ? -1 : 1;
+    const v = axes[m.axis] * sign;
+    let pct = unipolar ? ((v + 1) / 2) * 100 : 50 + v * 50;
+    pct = Math.max(0, Math.min(100, pct));
+    return invert ? 100 - pct : pct;
+  };
+  for (const { wrap, dot, vals, def } of container._items) {
+    const xm = am[def.xKey], ym = am[def.yKey];
+    const xPct = pos(def.xKey, false, xm && xm.unipolar);
+    const yPct = pos(def.yKey, def.yInvert, ym && ym.unipolar);
+    wrap.classList.toggle("stale", xPct === null || yPct === null);
+    dot.style.left = (xPct === null ? 50 : xPct) + "%";
+    dot.style.top = (yPct === null ? 50 : 100 - yPct) + "%";
+    vals.textContent = (xm && ym && typeof axes[xm.axis] === "number" && typeof axes[ym.axis] === "number")
+      ? `${axes[xm.axis].toFixed(2)} · ${axes[ym.axis].toFixed(2)}`
+      : "待采集";
+  }
+}
+
+function renderKbdWizard(st) {
+  $("#wizard-device").textContent = "";
+  const tbody = $("#wizard-keys tbody");
+  // Skip the rebuild when nothing changed so button clicks are not swallowed.
+  const sig = st.rows.map((r) => `${r.action}:${r.key}:${r.error}:${r.capturing}:${!!st.capturing}`).join();
+  if (tbody._sig !== sig) {
+    tbody._sig = sig;
+    tbody.innerHTML = "";
+    for (const row of st.rows) {
+      const tr = document.createElement("tr");
+      const label = document.createElement("td");
+      label.textContent = row.label;
+      const key = document.createElement("td");
+      key.textContent = row.key || "—";
+      const status = document.createElement("td");
+      if (row.capturing) {
+        status.innerHTML = '<span class="wizard-capture">请按键…（30 秒内）</span>';
+      } else if (row.error) {
+        status.innerHTML = `<span class="err-text"></span>`;
+        status.firstChild.textContent = row.error;
+      } else if (row.key) {
+        status.innerHTML = '<span class="badge-ok">✓</span>';
+      }
+      const ops = document.createElement("td");
+      const btn = document.createElement("button");
+      btn.className = "btn btn-sm";
+      btn.textContent = row.capturing ? "采集中…" : "采集";
+      btn.disabled = !!st.capturing;
+      btn.addEventListener("click", () => wizardOp({ op: "capture", action: row.action }));
+      ops.appendChild(btn);
+      tr.append(label, key, status, ops);
+      tbody.appendChild(tr);
+    }
+  }
+  $("#wizard-prompt").textContent = "";
+  $("#wizard-status").textContent = `已录 ${st.done_count}/${st.total}`;
+  wizardShow($("#wizard-start"), false);
+  wizardShow($("#wizard-ready"), false);
+  wizardShow($("#wizard-retry"), false);
+  wizardShow($("#wizard-restart"), true);
+  wizardShow($("#wizard-save"), !!st.can_save);
+}
+
+$("#open-wizard").addEventListener("click", openWizard);
+$("#wizard-cancel").addEventListener("click", () => closeWizard(true));
+$("#wizard-ready").addEventListener("click", () => wizardOp({ op: "ready" }));
+$("#wizard-retry").addEventListener("click", () => wizardOp({ op: "retry" }));
+$("#wizard-restart").addEventListener("click", () => wizardOp({ op: "restart" }));
+$("#wizard-start").addEventListener("click", () => wizardStart(wizardTab));
+$("#wizard-save").addEventListener("click", async () => {
+  const btn = $("#wizard-save");
+  btn.disabled = true;
+  const result = await wizardOp({ op: "save" });
+  btn.disabled = false;
+  if (result.rc === 0) {
+    toast(result.output || "已保存");
+    await closeWizard(false);
+    loadConfig();
+    refreshStatus();
+  } else {
+    toast(`保存失败：${result.output}`, true, true);
+  }
+});
+$$(".wizard-tab").forEach((chip) => {
+  chip.addEventListener("click", () => switchWizardTab(chip.dataset.wtab, true));
+});

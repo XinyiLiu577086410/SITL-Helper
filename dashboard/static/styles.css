@@ -208,7 +208,7 @@ kbd.key {
 .chip {
   padding: 4px 12px; border-radius: 999px; font-size: 12px; cursor: pointer;
   border: 1px solid var(--card-border); background: transparent; color: var(--text-dim);
-  font-family: var(--mono);
+  font-family: var(--mono); white-space: nowrap;
 }
 .chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 .follow { font-size: 12px; color: var(--text-dim); display: flex; gap: 6px; align-items: center; }
@@ -217,10 +217,15 @@ kbd.key {
 .input-row { align-items: center; margin-bottom: 8px; }
 .input-label { font-size: 12px; color: var(--text-dim); }
 .input-chip { font-family: inherit; }
-.input-chip.live::after {
-  content: "●"; color: var(--ok); font-size: 8px; margin-left: 5px;
-  vertical-align: 2px;
+/* per-device presence lamp inside the joystick/keyboard chips */
+.dev-lamp {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  background: #3a4568; margin-right: 6px; vertical-align: 1px;
+  transition: background 0.25s, box-shadow 0.25s;
 }
+.dev-lamp.on   { background: var(--ok);   box-shadow: 0 0 7px rgba(52, 211, 153, 0.9); }
+.dev-lamp.warn { background: var(--warn); box-shadow: 0 0 7px rgba(251, 191, 36, 0.9); }
+.dev-lamp.bad  { background: var(--bad);  box-shadow: 0 0 7px rgba(248, 113, 113, 0.9); }
 
 /* ---------- expandable paths ---------- */
 .path-row { display: flex; align-items: flex-start; gap: 6px; margin-top: 2px; }
@@ -288,14 +293,18 @@ kbd.key {
 .toast.err { border-color: var(--bad); }
 .hidden { display: none !important; }
 
-/* ---------------- profiles card ---------------- */
-#profiles-card input[type="text"] {
+/* ---------------- profiles pane ---------------- */
+#pane-profiles input[type="text"] {
   background: var(--bg-soft); border: 1px solid var(--card-border); color: var(--text);
   border-radius: 8px; padding: 5px 10px; font-size: 12.5px; width: 220px;
 }
 .profile-ops .btn { margin-right: 6px; }
 .badge-ok { color: var(--ok); font-size: 11.5px; }
 .badge-bad { color: var(--bad, #f87171); font-size: 11.5px; }
+.badge-current {
+  color: #fff; background: var(--accent); font-size: 11px; font-weight: 600;
+  padding: 2px 8px; border-radius: 6px;
+}
 
 /* ---------------- mapping editor overlay ---------------- */
 .overlay {
@@ -337,6 +346,126 @@ kbd.key {
 }
 .ed-tbl td { padding: 4px 6px; }
 .ed-tbl input[type="checkbox"] { accent-color: var(--ok); }
+
+/* ---------------- setup wizard overlay ---------------- */
+.wizard { width: min(880px, 94vw); }
+.wizard-tabs { display: flex; gap: 6px; }
+.wizard-warn {
+  color: var(--warn); background: rgba(251, 191, 36, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.3); border-radius: 8px;
+  padding: 8px 12px; font-size: 12px;
+}
+.wizard-cols { display: flex; gap: 18px; margin-top: 12px; }
+.wizard-steps {
+  list-style: none; margin: 0; padding: 0; flex: none; width: 190px;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.wizard-steps li {
+  padding: 7px 10px; border-radius: 8px; font-size: 12.5px;
+  color: var(--text-dim); border: 1px solid transparent;
+  display: flex; align-items: center; gap: 8px;
+  cursor: pointer;
+}
+.wizard-steps li:hover { background: var(--bg-soft); }
+.wizard-steps li .step-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: #3a4568; flex: none;
+}
+.wizard-steps li.active {
+  color: var(--text); border-color: var(--accent);
+  background: rgba(108, 140, 255, 0.08);
+}
+.wizard-steps li.active .step-dot {
+  background: var(--accent); box-shadow: 0 0 6px rgba(108, 140, 255, 0.9);
+}
+.wizard-steps li.done { color: var(--ok); }
+.wizard-steps li.done .step-dot { background: var(--ok); }
+.wizard-steps li.failed { color: var(--bad); }
+.wizard-steps li.failed .step-dot {
+  background: var(--bad); box-shadow: 0 0 6px rgba(248, 113, 113, 0.9);
+}
+.wizard-stage { flex: 1; min-width: 0; }
+.wizard-prompt {
+  font-size: 15px; line-height: 1.7; min-height: 54px;
+  padding: 14px 16px; border-radius: 10px;
+  background: var(--bg-soft); border: 1px solid var(--card-border);
+}
+.wizard-meter { margin-top: 12px; display: flex; align-items: center; gap: 10px; }
+.wizard-meter-label {
+  font-family: var(--mono); font-size: 11.5px; color: var(--text-dim);
+  flex: none; width: 170px;
+}
+.wizard-meter-bar {
+  position: relative; flex: 1; height: 10px; border-radius: 6px;
+  background: var(--bg-soft); border: 1px solid var(--card-border); overflow: hidden;
+}
+.wizard-meter-bar i {
+  position: absolute; top: 0; bottom: 0; left: 50%; width: 0;
+  background: var(--accent); border-radius: 6px; transition: none;
+}
+.wizard-meter-bar b {
+  position: absolute; top: 0; bottom: 0; left: 50%; width: 1px;
+  background: var(--text-dim);
+}
+.err-text { color: var(--bad); font-size: 12px; min-height: 18px; margin-top: 6px; }
+.wizard-results {
+  margin-top: 10px; font-family: var(--mono); font-size: 12px;
+  color: var(--text-dim); white-space: pre-wrap; line-height: 1.8;
+}
+.wizard-capture { color: var(--accent); }
+#wizard-keys td:nth-child(2) { font-family: var(--mono); }
+
+#hid-source.clamped { cursor: pointer; }
+
+/* flight-mode capsules + active highlight */
+kbd.mode-cap { cursor: default; }
+kbd.mode-cap.active {
+  background: var(--ok); border-color: var(--ok); color: #06281c;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.7); font-weight: 700;
+}
+#mode-table tr.mode-active td { color: var(--ok); font-weight: 600; }
+#mode-table tr.mode-active td:first-child::before {
+  content: "●"; margin-right: 5px; font-size: 8px;
+  color: var(--ok); text-shadow: 0 0 6px rgba(52, 211, 153, 0.9);
+}
+kbd.sw-cap { cursor: default; }
+kbd.sw-cap.on {
+  background: var(--ok); border-color: var(--ok); color: #06281c;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.7); font-weight: 700;
+}
+kbd.sw-cap.off {
+  background: var(--bad); border-color: var(--bad); color: #2c0b0b;
+  box-shadow: 0 0 8px rgba(248, 113, 113, 0.6); font-weight: 700;
+}
+
+/* ---------------- gimbal (stick) view ---------------- */
+.gimbals {
+  display: flex; gap: 28px; justify-content: center;
+  margin: 6px 0 14px;
+}
+.gimbal { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.gimbal-box {
+  position: relative; width: 118px; height: 118px; border-radius: 12px;
+  background: var(--bg-soft); border: 1px solid var(--card-border);
+}
+.gimbal-box .cross-h, .gimbal-box .cross-v {
+  position: absolute; background: var(--card-border);
+}
+.gimbal-box .cross-h { left: 8px; right: 8px; top: 50%; height: 1px; }
+.gimbal-box .cross-v { top: 8px; bottom: 8px; left: 50%; width: 1px; }
+.gimbal-dot {
+  position: absolute; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 8px rgba(108, 140, 255, 0.9);
+  transform: translate(-50%, -50%);
+  left: 50%; top: 50%;
+  transition: left 0.06s linear, top 0.06s linear;
+}
+.gimbal-label { font-size: 11.5px; color: var(--text-dim); }
+.gimbal-vals { font-family: var(--mono); font-size: 11px; color: var(--text-dim); }
+.gimbals.stale .gimbal-dot { background: #3a4568; box-shadow: none; }
+.gimbals.stale .gimbal-box { opacity: 0.5; }
+.gimbal.stale .gimbal-dot { background: #3a4568; box-shadow: none; }
+.gimbal.stale .gimbal-box { opacity: 0.5; }
+.gimbals.wiz-joy { margin: 0 0 12px; }
 .ed-tbl .row-del { white-space: nowrap; }
 .key-capture.capturing {
   border-color: var(--ok) !important; color: var(--ok) !important;

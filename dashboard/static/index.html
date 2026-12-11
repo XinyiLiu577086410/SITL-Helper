@@ -167,8 +167,8 @@
       <div class="stat-actions input-row">
         <span class="input-label">输入源</span>
         <button class="chip input-chip" data-input="auto">自动</button>
-        <button class="chip input-chip" data-input="joystick">手柄</button>
-        <button class="chip input-chip" data-input="keyboard">键盘</button>
+        <button class="chip input-chip" data-input="joystick"><span class="dev-lamp" id="lamp-joystick"></span>手柄</button>
+        <button class="chip input-chip" data-input="keyboard"><span class="dev-lamp" id="lamp-keyboard"></span>键盘</button>
       </div>
       <div class="stat-actions">
         <button class="btn btn-sm" data-action="start" data-component="bridge">启动</button>
@@ -196,8 +196,10 @@
       <div class="card-title">
         <h2>通道映射 · 遥控器与键盘</h2>
         <span class="hint" id="config-path"></span>
+        <button class="btn btn-sm" id="open-wizard">设置向导</button>
         <button class="btn btn-sm" id="edit-mapping">编辑映射</button>
       </div>
+      <div class="gimbals" id="gimbals-main"></div>
       <table class="tbl" id="channel-table">
         <thead><tr><th>通道</th><th>功能</th><th>遥控器</th><th>键盘</th><th class="pwm-head">实时值</th></tr></thead>
         <tbody></tbody>
@@ -213,23 +215,6 @@
     </div>
   </section>
 
-  <!-- ===================== 键位配置方案 ===================== -->
-  <section class="card" id="profiles-card">
-    <div class="card-title">
-      <h2>键位配置方案</h2>
-      <span class="hint" id="profiles-dir"></span>
-    </div>
-    <div class="log-toolbar">
-      <input id="profile-name" type="text" placeholder="新方案名（如：键盘练习）" maxlength="40">
-      <button class="btn btn-sm" id="profile-save-as">当前配置另存为</button>
-      <button class="btn btn-sm" id="profiles-refresh">刷新</button>
-    </div>
-    <table class="tbl" id="profiles-table">
-      <thead><tr><th>方案</th><th>修改时间</th><th>大小</th><th>状态</th><th>操作</th></tr></thead>
-      <tbody></tbody>
-    </table>
-  </section>
-
   <!-- ===================== 日志 / 自检 / 备份 ===================== -->
   <section class="card">
     <div class="tabs">
@@ -237,10 +222,30 @@
       <button class="tab" data-tab="settings">设置</button>
       <button class="tab" data-tab="doctor">自检</button>
       <button class="tab" data-tab="backups">EEPROM 备份</button>
+      <button class="tab" data-tab="profiles">配置方案</button>
+    </div>
+
+    <div class="tab-pane hidden" id="pane-profiles">
+      <p class="hint">方案为完整配置快照：手柄映射（axes/buttons）与键盘键位（keyboard.keys）一起保存、一起应用。</p>
+      <div class="log-toolbar">
+        <input id="profile-name" type="text" placeholder="新方案名" maxlength="40">
+        <button class="btn btn-sm" id="profile-save-as">当前配置另存为</button>
+        <button class="btn btn-sm" id="profiles-refresh">刷新</button>
+        <span class="hint" id="profiles-dir"></span>
+      </div>
+      <table class="tbl" id="profiles-table">
+        <thead><tr><th>方案</th><th>修改时间</th><th>大小</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody></tbody>
+      </table>
     </div>
 
     <div class="tab-pane hidden" id="pane-settings">
       <div class="settings-grid">
+        <div class="settings-box">
+          <h3>摇杆实时视图</h3>
+          <p class="hint">左杆：偏航 / 油门 · 右杆：横滚 / 俯仰（Mode 2，圆点跟随物理打杆方向，拉杆=点在下）。改通道反向后可立即在这里核对方向。</p>
+          <div class="gimbals" id="gimbals-settings"></div>
+        </div>
         <div class="settings-box">
           <h3>通道反向</h3>
           <p class="hint">某个通道方向反了时，翻转它的 reverse 并自动重启 bridge（等价 sitlctl invert N --restart）。</p>
@@ -379,6 +384,57 @@
       <span class="editor-btns">
         <button class="btn" id="editor-cancel">取消</button>
         <button class="btn btn-primary" id="editor-save">校验并保存</button>
+      </span>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 设置向导 ===================== -->
+<div id="wizard-overlay" class="overlay hidden">
+  <div class="editor card wizard">
+    <div class="card-title">
+      <h2>映射设置向导</h2>
+      <span class="wizard-tabs">
+        <button class="chip wizard-tab active" data-wtab="joystick">手柄向导</button>
+        <button class="chip wizard-tab" data-wtab="keyboard">键盘向导</button>
+      </span>
+      <span class="hint" id="wizard-device"></span>
+    </div>
+    <div class="editor-body">
+      <div id="wizard-joy">
+        <p class="hint wizard-warn">采集期间若桥在手柄/auto 模式，RC 会跟着手柄动作；建议先把输入源切到「键盘」或停止桥，并确保未解锁。点击左侧步骤可从该步重做。</p>
+        <div class="wizard-cols">
+          <ol class="wizard-steps" id="wizard-steps"></ol>
+          <div class="wizard-stage">
+            <div class="gimbals wiz-joy" id="gimbals-wiz-joy"></div>
+            <div class="wizard-prompt" id="wizard-prompt">点击「开始」</div>
+            <div class="wizard-meter">
+              <span class="wizard-meter-label" id="wizard-meter-label">最强轴：—</span>
+              <div class="wizard-meter-bar"><i id="wizard-meter-fill"></i><b id="wizard-meter-zero"></b></div>
+            </div>
+            <div class="wizard-msg err-text" id="wizard-warn"></div>
+            <div class="wizard-results" id="wizard-results"></div>
+          </div>
+        </div>
+      </div>
+      <div id="wizard-kbd" class="hidden">
+        <p class="hint">逐行点击「采集」，然后按下要绑定的键（支持 Ctrl/Shift/Alt/Win 组合）。全局捕获，X-Plane 窗口在前台也能录。</p>
+        <div class="gimbals" id="gimbals-wiz-kbd"></div>
+        <table class="tbl ed-tbl" id="wizard-keys">
+          <thead><tr><th>动作</th><th>按键</th><th>状态</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="editor-footer">
+      <span class="hint" id="wizard-status"></span>
+      <span class="editor-btns">
+        <button class="btn" id="wizard-cancel">关闭</button>
+        <button class="btn btn-primary" id="wizard-start">开始向导</button>
+        <button class="btn" id="wizard-restart">重新开始</button>
+        <button class="btn" id="wizard-retry">重试本步</button>
+        <button class="btn btn-primary" id="wizard-ready">准备好了</button>
+        <button class="btn btn-primary" id="wizard-save">校验并保存</button>
       </span>
     </div>
   </div>

@@ -18,6 +18,7 @@ import argparse
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import threading
@@ -26,6 +27,8 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+
+import wizard
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -226,9 +229,31 @@ def api_status() -> dict:
 
 CHANNELS_FILE = ROOT / "run" / "channels.json"
 
+from bridge_shm import read_shared_channels  # noqa: E402
+
 
 def api_channels() -> dict:
-    """Live RC channel values published by hid2msp.py (--state-file)."""
+    """Live RC channel values published by hid2msp.py.
+
+    Fast path: the bridge's named shared memory (written every frame).
+    Fallback: the throttled JSON state file (older bridges, debugging).
+    """
+    fast = read_shared_channels()
+    if fast is not None:
+        age_ms = max(0, int(time.time() * 1000 - fast["ts"] * 1000))
+        if age_ms < 1500:
+            return {
+                "exists": True,
+                "age_ms": age_ms,
+                "ts": int(fast["ts"] * 1000),
+                "sending": fast["sending"],
+                "source": fast["source"],
+                "device": fast["device"],
+                "input_mode": fast["input_mode"],
+                "rate_hz": fast["rate_hz"],
+                "channels": fast["channels"],
+                "via": "shm",
+            }
     if not CHANNELS_FILE.is_file():
         return {"exists": False}
     try:
@@ -404,7 +429,7 @@ PROFILE_NAME = re.compile(r"^[0-9A-Za-z_\-一-鿿][0-9A-Za-z_\- 一-鿿]{0,39}$"
 AXIS_KINDS = {"bipolar", "unipolar", "tri", "binary", "multi"}
 REQUIRED_KEY_ACTIONS = (
     "roll_left", "roll_right", "pitch_up", "pitch_down",
-    "yaw_left", "yaw_right", "throttle_up", "throttle_down", "arm",
+    "yaw_left", "yaw_right", "throttle_up", "throttle_down", "arm", "nav_wp",
     "mode_1", "mode_2", "mode_3", "mode_4", "mode_5", "mode_6",
 )
 
@@ -518,13 +543,21 @@ def profile_path(name: str) -> Path | None:
 
 def api_profiles() -> dict:
     items = []
+    current_data = None
+    if HID_CONFIG.is_file():
+        try:
+            current_data = json.loads(HID_CONFIG.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            current_data = None
     if PROFILES.is_dir():
         for path in sorted(PROFILES.glob("*.json"),
                            key=lambda p: p.stat().st_mtime, reverse=True):
             stat = path.stat()
             ok, err = True, ""
+            is_current = False
             try:
-                json.loads(path.read_text(encoding="utf-8"))
+                pdata = json.loads(path.read_text(encoding="utf-8"))
+                is_current = current_data is not None and pdata == current_data
             except (OSError, json.JSONDecodeError) as exc:
                 ok, err = False, str(exc)
             items.append({
@@ -533,6 +566,7 @@ def api_profiles() -> dict:
                 "size": stat.st_size,
                 "mtime": datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
                 "valid": ok,
+                "current": is_current,
                 "error": err,
             })
     return {
@@ -639,10 +673,10 @@ def api_restore(name: str) -> dict:
 class Handler(BaseHTTPRequestHandler):
     server_version = "sitl-helper-dashboard/1.0"
 
-    def log_message(self, fmt: str, *args) -> None:  # quieter logs
-        sys.stderr.write(
-            "[%s] %s\n" % (datetime.now().strftime("%H:%M:%S"), fmt % args)
-        )
+    def log_message(self, fmt: str, *args) -> None:
+        # Per-request lines are pure noise at dashboard polling rates
+        # (20 Hz); they filled 16 MB of stderr in a few hours once.
+        pass
 
     # -- helpers ---------------------------------------------------------
     def send_json(self, payload: dict, status: int = 200) -> None:
@@ -706,6 +740,9 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/doctor":
             self.send_json(api_doctor())
             return
+        if route == "/api/wizard":
+            self.send_json(wizard.state())
+            return
 
         if route == "/":
             self.send_file(STATIC / "index.html")
@@ -720,7 +757,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/")
-        if route not in {"/api/action", "/api/invert", "/api/config", "/api/backup", "/api/restore", "/api/input", "/api/profiles"}:
+        if route not in {"/api/action", "/api/invert", "/api/config", "/api/backup", "/api/restore", "/api/input", "/api/profiles", "/api/wizard"}:
             self.send_error(404, "not found")
             return
         try:
@@ -768,6 +805,30 @@ class Handler(BaseHTTPRequestHandler):
                 return
             name = Path(str(payload.get("name", ""))).name  # strip any dirs
             self.send_json(api_restore(name))
+            return
+        if route == "/api/wizard":
+            op = str(payload.get("op", ""))
+            if op == "start":
+                ok, msg = wizard.start(str(payload.get("kind", "")))
+                self.send_json({"rc": 0 if ok else 2, "output": msg})
+                return
+            if op == "save":
+                try:
+                    text = wizard.build_text()
+                except RuntimeError as exc:
+                    self.send_json({"rc": 2, "output": str(exc)})
+                    return
+                result = api_config_save(text)
+                if result.get("rc") == 0:
+                    wizard.cancel()
+                self.send_json(result)
+                return
+            if op == "cancel":
+                wizard.cancel()
+                self.send_json({"rc": 0, "output": ""})
+                return
+            ok, msg = wizard.op(payload)
+            self.send_json({"rc": 0 if ok else 2, "output": msg})
             return
 
 
