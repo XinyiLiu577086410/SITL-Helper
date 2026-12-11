@@ -40,6 +40,7 @@ import struct
 import sys
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from keyboard_input import (
@@ -410,7 +411,46 @@ def synthetic_channels(t: float) -> List[int]:
 # ---------------------------------------------------------------------------
 # Main loop
 # ---------------------------------------------------------------------------
-def run(cfg: Config, test: bool, once: bool, verbose: bool) -> int:
+class StateWriter:
+    """Atomically publish the current RC state for external observers
+    (e.g. the dashboard), without touching any SITL socket."""
+
+    def __init__(self, path: Path, interval: float = 0.2) -> None:
+        self.path = path
+        self.interval = interval
+        self._last = 0.0
+
+    def update(
+        self,
+        channels: Optional[Sequence[int]],
+        source: Optional[str],
+        device: Optional[str],
+        sending: bool,
+        rate_hz: float,
+        force: bool = False,
+    ) -> None:
+        now = time.monotonic()
+        if not force and now - self._last < self.interval:
+            return
+        self._last = now
+        payload = {
+            "ts": time.time(),
+            "sending": sending,
+            "source": source,
+            "device": device,
+            "rate_hz": rate_hz,
+            "channels": [int(v) for v in channels] if channels is not None else None,
+        }
+        try:
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            tmp.write_text(json.dumps(payload), encoding="utf-8")
+            os.replace(tmp, self.path)
+        except OSError:
+            pass
+
+
+def run(cfg: Config, test: bool, once: bool, verbose: bool,
+        state_file: Optional[str] = None) -> int:
     link = MspLink(cfg.host, cfg.port)
     if not link.connect():
         if once:
@@ -488,6 +528,19 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool) -> int:
     started = time.monotonic()
     last_channels: Optional[List[int]] = None
     next_gamepad_probe = time.monotonic() + 2.0
+    writer = StateWriter(Path(state_file)) if state_file else None
+
+    def publish(channels: Optional[Sequence[int]], sending: bool,
+                force: bool = False) -> None:
+        if writer is None:
+            return
+        source = (
+            "joystick" if gamepad is not None
+            else "keyboard" if keyboard is not None
+            else None
+        )
+        device = gamepad.name if gamepad is not None else None
+        writer.update(channels, source, device, sending, cfg.rate_hz, force=force)
 
     def try_gamepad() -> Optional[Gamepad]:
         try:
@@ -531,6 +584,7 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool) -> int:
                         file=sys.stderr,
                         flush=True,
                     )
+                    publish(None, False)
                     continue
                 channels = build_channels(cfg, axes, buttons, toggles, previous_buttons)
             elif keyboard is not None:
@@ -548,6 +602,7 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool) -> int:
                         continue
             else:
                 # No keyboard fallback: stay alive, send nothing, let SITL fail safe.
+                publish(None, False)
                 if now >= next_gamepad_probe:
                     next_gamepad_probe = now + 2.0
                     candidate = try_gamepad()
@@ -561,6 +616,7 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool) -> int:
                 continue
 
             last_channels = channels
+            publish(channels, True)
             if not link.send_raw_rc(channels):
                 print(f"send failed: {link.last_error}; reconnecting...", file=sys.stderr)
                 time.sleep(0.5)
@@ -584,6 +640,8 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool) -> int:
     except KeyboardInterrupt:
         return 0
     finally:
+        if writer is not None:
+            writer.update(None, None, None, False, cfg.rate_hz, force=True)
         link.close()
         if gamepad is not None:
             gamepad.close()
@@ -609,6 +667,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--test", action="store_true", help="send synthetic channel sweeps (no gamepad)")
     parser.add_argument("--once", action="store_true", help="send one frame and exit")
     parser.add_argument("-v", "--verbose", action="store_true", help="print channels once per second")
+    parser.add_argument("--state-file", default=None,
+                        help="atomically write current RC state as JSON to this path")
     args = parser.parse_args(argv)
 
     if args.list:
@@ -633,7 +693,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.keys:
         return monitor_keyboard(cfg.keyboard)
 
-    return run(cfg, test=args.test, once=args.once, verbose=args.verbose)
+    return run(cfg, test=args.test, once=args.once, verbose=args.verbose,
+               state_file=args.state_file)
 
 
 if __name__ == "__main__":

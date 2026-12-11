@@ -796,6 +796,8 @@ def start_bridge(wait: bool = True, input_source: str | None = None) -> int:
         "--port",
         "5762",
         "-v",
+        "--state-file",
+        str(RUN / "channels.json"),
     ]
     if input_source:
         command += ["--input", input_source]

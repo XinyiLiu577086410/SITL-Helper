@@ -299,13 +299,16 @@ async function loadConfig() {
     const kb = cfg.keyboard || {};
     const kbByChannel = keysByChannel(kb.keys || {});
     if (!cfg.exists) {
-      tbody.innerHTML = `<tr><td colspan="4" class="hint">config/hid2msp_inav.json 不存在，先运行 hidctl setup</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="5" class="hint">config/hid2msp_inav.json 不存在，先运行 hidctl setup</td></tr>`;
     } else {
       for (const row of cfg.channels || []) {
         const tr = document.createElement("tr");
         const label = row.label || CHANNEL_LABELS[row.channel] || "";
         const src = (row.sources || []).map((x) => x.detail).join("；");
-        tr.innerHTML = `<td class="mono">CH${row.channel}</td><td></td><td class="mono"></td><td></td>`;
+        tr.innerHTML =
+          `<td class="mono">CH${row.channel}</td><td></td><td class="mono"></td><td></td>` +
+          `<td class="pwm-cell"><div class="pwm" data-ch="${row.channel}">` +
+          `<div class="pwm-bar"><i></i></div><span class="pwm-val mono">—</span></div></td>`;
         tr.children[1].textContent = label;
         tr.children[2].textContent = src;
         tr.children[3].innerHTML = kbByChannel[row.channel] || "—";
@@ -594,10 +597,43 @@ $$("[data-input]").forEach((chip) => {
 $("#doctor-run").addEventListener("click", runDoctor);
 $("#backups-refresh").addEventListener("click", refreshBackups);
 
+/* ---------------- live channel values ---------------- */
+// Poll the state file published by hid2msp.py (--state-file) and update the
+// "实时值" column in the unified channel table. No UART involved.
+async function refreshChannels() {
+  let data;
+  try {
+    data = await api("/api/channels");
+  } catch {
+    return;
+  }
+  const cells = $$(".pwm[data-ch]");
+  if (!cells.length) return;
+  const live = data.exists && data.sending && Array.isArray(data.channels) && data.age_ms < 1500;
+  for (const el of cells) {
+    const ch = Number(el.dataset.ch);
+    const val = live ? data.channels[ch - 1] : null;
+    const bar = el.querySelector(".pwm-bar i");
+    const label = el.querySelector(".pwm-val");
+    if (typeof val === "number") {
+      const pct = Math.max(0, Math.min(100, (val - 1000) / 10));
+      bar.style.left = pct + "%";
+      label.textContent = String(val);
+      el.classList.remove("stale");
+    } else {
+      bar.style.left = "50%";
+      label.textContent = "—";
+      el.classList.add("stale");
+    }
+  }
+}
+
 refreshStatus();
 loadConfig();
 refreshLogs();
+refreshChannels();
 setInterval(refreshStatus, 2500);
+setInterval(refreshChannels, 500);
 setInterval(() => {
   if ($("#log-follow").checked && !$("#pane-logs").classList.contains("hidden")) refreshLogs();
 }, 2000);

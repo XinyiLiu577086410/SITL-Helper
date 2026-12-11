@@ -198,6 +198,31 @@ def api_status() -> dict:
     return data
 
 
+CHANNELS_FILE = ROOT / "run" / "channels.json"
+
+
+def api_channels() -> dict:
+    """Live RC channel values published by hid2msp.py (--state-file)."""
+    if not CHANNELS_FILE.is_file():
+        return {"exists": False}
+    try:
+        data = json.loads(CHANNELS_FILE.read_text(encoding="utf-8"))
+        ts_ms = int(float(data.get("ts", 0)) * 1000)
+        age_ms = max(0, int(time.time() * 1000) - ts_ms)
+    except (OSError, ValueError, TypeError):
+        return {"exists": False}
+    return {
+        "exists": True,
+        "age_ms": age_ms,
+        "ts": ts_ms,
+        "sending": bool(data.get("sending")),
+        "source": data.get("source"),
+        "device": data.get("device"),
+        "rate_hz": data.get("rate_hz"),
+        "channels": data.get("channels"),
+    }
+
+
 def tail_lines(path: Path, count: int) -> list[str]:
     if not path.is_file():
         return []
@@ -410,6 +435,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if route == "/api/status":
             self.send_json(api_status())
+            return
+        if route == "/api/channels":
+            self.send_json(api_channels())
             return
         if route == "/api/logs":
             source = query.get("src", ["bridge"])[0]

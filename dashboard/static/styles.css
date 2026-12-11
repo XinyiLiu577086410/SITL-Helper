@@ -162,6 +162,28 @@ main {
 .tbl tr:last-child td { border-bottom: none; }
 
 .kbd-meta { margin-top: 10px; border-top: 1px dashed var(--card-border); padding-top: 10px; }
+
+/* live PWM value column in the channel table */
+.pwm-head { width: 150px; }
+.pwm-cell { min-width: 150px; }
+.pwm { display: flex; align-items: center; gap: 8px; }
+.pwm-bar {
+  position: relative; flex: 1; height: 6px; min-width: 70px;
+  background: var(--bg-soft); border: 1px solid var(--card-border); border-radius: 4px;
+}
+.pwm-bar::before {
+  content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px;
+  width: 1px; background: var(--card-border);
+}
+.pwm-bar i {
+  position: absolute; top: 50%; left: 50%; width: 8px; height: 8px;
+  margin: -4px 0 0 -4px; border-radius: 50%;
+  background: var(--ok, #4ade80); box-shadow: 0 0 6px rgba(74, 222, 128, 0.8);
+  transition: left 120ms linear;
+}
+.pwm-val { min-width: 34px; text-align: right; font-family: var(--mono); font-size: 11.5px; }
+.pwm.stale .pwm-bar i { background: var(--text-dim); box-shadow: none; }
+.pwm.stale .pwm-val { color: var(--text-dim); }
 kbd.key {
   font-family: var(--mono); font-size: 10.5px; background: var(--bg-soft);
   padding: 1px 6px; border-radius: 6px; border: 1px solid var(--card-border);
