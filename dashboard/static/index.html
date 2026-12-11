@@ -44,22 +44,22 @@
         <line id="edge-hid" x1="212" y1="300" x2="262" y2="300" class="edge"/>
         <line id="edge-5762" x1="452" y1="300" x2="516" y2="369" class="edge"
               marker-end="url(#arrow)"/>
-        <line id="edge-5760" x1="876" y1="110" x2="782" y2="233" class="edge"
+        <line id="edge-5760" x1="745" y1="104" x2="745" y2="204" class="edge"
               marker-end="url(#arrow)"/>
         <line id="edge-5761" x1="876" y1="264" x2="782" y2="301" class="edge"
               marker-end="url(#arrow)"/>
-        <line id="edge-xplane" x1="998" y1="312" x2="998" y2="338" class="edge"
+        <line id="edge-xplane" x1="998" y1="386" x2="998" y2="412" class="edge"
               marker-end="url(#arrow)" marker-start="url(#arrow)"/>
-        <line id="edge-5763" x1="782" y1="437" x2="876" y2="550" class="edge"
+        <line id="edge-5763" x1="782" y1="437" x2="892" y2="354" class="edge"
               marker-end="url(#arrow)"/>
       </g>
       <g class="edge-labels">
         <text x="237" y="290" class="edge-label">USB HID</text>
         <text x="490" y="352" class="edge-label">5762</text>
-        <text x="824" y="162" class="edge-label">5760 · MSP</text>
+        <text x="790" y="160" class="edge-label">5760 · MSP</text>
         <text x="824" y="276" class="edge-label">5761</text>
-        <text x="1008" y="328" class="edge-label">XPLM</text>
-        <text x="836" y="506" class="edge-label">5763 · DisplayPort</text>
+        <text x="1008" y="402" class="edge-label">XPLM</text>
+        <text x="824" y="405" class="edge-label">5763 · DP</text>
       </g>
 
       <!-- ===== HID controller ===== -->
@@ -118,34 +118,32 @@
 
       <!-- ===== Configurator ===== -->
       <g id="node-configurator" class="node node-off">
-        <rect x="876" y="62" width="244" height="96" rx="14"/>
-        <text x="998" y="100" class="node-title">INAV Configurator</text>
-        <text x="998" y="124" class="node-sub">配置 / CLI / 接收机</text>
-        <text x="998" y="146" class="node-mono" id="conf-state">未连接</text>
+        <rect x="527" y="8" width="244" height="96" rx="14"/>
+        <text x="649" y="46" class="node-title">INAV Configurator</text>
+        <text x="649" y="70" class="node-sub">配置 / CLI / 接收机</text>
+        <text x="649" y="92" class="node-mono" id="conf-state">未连接</text>
       </g>
 
-      <!-- ===== HITL plugin ===== -->
+      <!-- ===== HITL plugin (OSD is its sub-module) ===== -->
       <g id="node-hitl" class="node node-off">
-        <rect x="876" y="216" width="244" height="96" rx="14"/>
-        <text x="998" y="252" class="node-title">INAV HITL 插件</text>
-        <text x="998" y="276" class="node-sub" id="hitl-sub">win.xpl · 传感器+控制+OSD</text>
-        <text x="998" y="298" class="node-mono" id="hitl-state">连接：—</text>
+        <rect x="876" y="216" width="244" height="170" rx="14"/>
+        <text x="998" y="250" class="node-title">INAV HITL 插件</text>
+        <text x="998" y="274" class="node-sub" id="hitl-sub">win.xpl · 传感器+控制+OSD</text>
+        <text x="998" y="296" class="node-mono" id="hitl-state">连接：—</text>
+        <g id="node-osd" class="node node-off">
+          <rect x="892" y="306" width="212" height="64" rx="10"/>
+          <text x="998" y="334" class="node-sub">OSD 显示端口</text>
+          <text x="998" y="356" class="node-sub">UART4 画布 · 经 5761 绘制</text>
+        </g>
       </g>
 
       <!-- ===== X-Plane ===== -->
       <g id="node-xplane" class="node node-off">
-        <rect x="876" y="338" width="244" height="120" rx="14"/>
-        <text x="998" y="376" class="node-title">X-Plane 11</text>
-        <text x="998" y="400" class="node-sub">INAV Surfwing · 物理+渲染</text>
-        <text x="998" y="424" class="node-mono" id="xplane-state">未运行</text>
-        <text x="998" y="446" class="node-sub">外部进程 · 不受 sitlctl 管理</text>
-      </g>
-
-      <!-- ===== OSD ===== -->
-      <g id="node-osd" class="node node-off">
-        <rect x="876" y="512" width="244" height="76" rx="14"/>
-        <text x="998" y="544" class="node-title">OSD 显示端口</text>
-        <text x="998" y="568" class="node-sub">UART4 画布 · 经 5761 绘制</text>
+        <rect x="876" y="412" width="244" height="120" rx="14"/>
+        <text x="998" y="450" class="node-title">X-Plane 11</text>
+        <text x="998" y="474" class="node-sub">INAV Surfwing · 物理+渲染</text>
+        <text x="998" y="498" class="node-mono" id="xplane-state">未运行</text>
+        <text x="998" y="520" class="node-sub">外部进程 · 不受 sitlctl 管理</text>
       </g>
     </svg>
   </section>
