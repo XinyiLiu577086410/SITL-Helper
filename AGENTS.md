@@ -5,7 +5,7 @@
 ## 1. 项目身份
 
 - **SITL Helper**（原名 hid-as-rx，2026-12-11 更名）：在 Windows 上把 HID 手柄/键盘变成 INAV SITL 的 RC 输入，配合 X-Plane 11 做 HITL 固定翼仿真。
-- 分支：`windows`（全部 Windows 原生实现；macOS 版在 `main` 分支，文档归档于 `docs/README-macos.md`，不要改）。
+- 分支：`windows`（全部 Windows 原生实现，也是 GitHub 默认分支；macOS 版在 `macos` 分支，文档归档于 `docs/README-macos.md`，不要改）。
 - 语言/运行时的坑：本机 `python` 是 `.venv` shim，会 re-exec 出子进程（pid 与启动 pid 不同）；shell 环境缺 `ProgramFiles` 变量，探测外部程序时已做 SystemDrive 回退。
 - 提交信息用**英文**（仓库惯例）。
 
