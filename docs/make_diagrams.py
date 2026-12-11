@@ -40,7 +40,7 @@ def arrow(ax, p1, p2, label="", color=BLUE, style="-|>", ls="-", lw=1.8, text_of
 def architecture():
     fig, ax = plt.subplots(figsize=(16, 9), dpi=160)
     ax.set_xlim(0, 16); ax.set_ylim(0, 9); ax.axis("off")
-    ax.text(0.3, 8.65, "hid-as-rx — macOS + X-Plane 11 + INAV SITL architecture",
+    ax.text(0.3, 8.65, "SITL Helper — macOS + X-Plane 11 + INAV SITL architecture",
             fontsize=18, fontweight="bold", color=NAVY)
     ax.text(0.3, 8.28, "All processes run on the same macOS host; arrows show TCP/UDP ports and protocols.",
             fontsize=10.5, color=GREY)

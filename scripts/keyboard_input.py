@@ -6,9 +6,6 @@ focused window and needs no special permission.  Keyboard input is only enabled
 while X-Plane is the foreground window (``keyboard.foreground_only``), and each
 action can be a single key or a modifier combination such as
 ``ctrl+shift+space``.
-
-Windows-only: the macOS implementation (CoreGraphics + Input Monitoring) lives
-on the ``main`` branch.
 """
 
 from __future__ import annotations

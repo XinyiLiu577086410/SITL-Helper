@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""sitlctl (Windows) - manage INAV SITL and the HID-to-MSP bridge.
-
-This file is the Windows implementation.  The macOS implementation lives on
-the ``main`` branch; the two are intentionally separate.
+"""sitlctl - manage INAV SITL and the HID-to-MSP bridge.
 
 X-Plane and INAV Configurator are external tools: this script never launches
 or stops them, it only inspects them (read-only) for ``status``/``doctor``.
@@ -25,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 if sys.platform != "win32":
-    sys.exit("sitlctl.py is the Windows implementation; use the main branch on macOS.")
+    sys.exit("sitlctl.py is the Windows implementation; use the macos branch on macOS.")
 
 VERSION = "2.0.0"
 

@@ -11,8 +11,8 @@
 
 当前仓库有两个独立实现：
 
-- `main`：macOS 分支，CoreGraphics 键盘、`lsof/pgrep/killpg` 进程管理、`.app` 探测；
-- `windows`：Windows 分支，Win32 进程/键盘/前台窗口、`taskkill`、注册表探测，并额外做了
+- `macos`：macOS 归档分支，CoreGraphics 键盘、`lsof/pgrep/killpg` 进程管理、`.app` 探测；
+- `windows`：主分支，Win32 进程/键盘/前台窗口、`taskkill`、注册表探测，并额外做了
   setup 向导、MSP probe/tap、日志时间戳、锁恢复、手柄掉线回退键盘等。
 
 两个分支的 MSP、通道映射、配置格式、CLI 加载、eeprom 备份、日志、文档高度重复。

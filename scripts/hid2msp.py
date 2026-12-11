@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """
-hid2msp.py (Windows) - HID gamepad -> INAV SITL MSP RX bridge
+hid2msp.py - HID gamepad -> INAV SITL MSP RX bridge
 
 Sends MSP_SET_RAW_RC (200) frames over TCP to an INAV SITL UART that is
 configured as MSP.  INAV then treats the gamepad exactly like an MSP receiver.
-The macOS implementation lives on the main branch.
 
 Typical SITL setup:
     inav_SITL --path=plane.bin --tcpbaseport=5760
