@@ -138,7 +138,7 @@
         <text x="998" y="376" class="node-title">X-Plane 11</text>
         <text x="998" y="400" class="node-sub">INAV Surfwing · 物理+渲染</text>
         <text x="998" y="424" class="node-mono" id="xplane-state">未运行</text>
-        <text x="998" y="446" class="node-sub">外部进程 · 不受 hidctl 管理</text>
+        <text x="998" y="446" class="node-sub">外部进程 · 不受 sitlctl 管理</text>
       </g>
 
       <!-- ===== OSD ===== -->
@@ -243,7 +243,7 @@
       <div class="settings-grid">
         <div class="settings-box">
           <h3>通道反向</h3>
-          <p class="hint">某个通道方向反了时，翻转它的 reverse 并自动重启 bridge（等价 hidctl invert N --restart）。</p>
+          <p class="hint">某个通道方向反了时，翻转它的 reverse 并自动重启 bridge（等价 sitlctl invert N --restart）。</p>
           <div class="settings-row">
             <select id="invert-channel"></select>
             <button class="btn btn-sm" id="invert-run">翻转并重启 bridge</button>
@@ -278,7 +278,7 @@
         <div class="log-src">
           <button class="chip active" data-src="bridge">bridge</button>
           <button class="chip" data-src="sitl">sitl</button>
-          <button class="chip" data-src="hidctl">hidctl</button>
+          <button class="chip" data-src="sitlctl">sitlctl</button>
         </div>
         <label class="follow"><input type="checkbox" id="log-follow" checked> 跟随刷新</label>
         <button class="btn btn-sm" id="log-refresh">刷新</button>
@@ -288,7 +288,7 @@
 
     <div class="tab-pane hidden" id="pane-doctor">
       <div class="log-toolbar">
-        <span class="hint">运行 hidctl doctor，检查 SITL / X-Plane / 插件 / Python / 配置</span>
+        <span class="hint">运行 sitlctl doctor，检查 SITL / X-Plane / 插件 / Python / 配置</span>
         <button class="btn btn-sm" id="doctor-run">运行自检</button>
       </div>
       <ul class="doctor-list" id="doctor-list"><li class="hint">尚未运行</li></ul>
@@ -296,7 +296,7 @@
 
     <div class="tab-pane hidden" id="pane-backups">
       <div class="log-toolbar">
-        <span class="hint">config/runtime/backups 下的 eeprom 快照（恢复请用 hidctl restore）</span>
+        <span class="hint">config/runtime/backups 下的 eeprom 快照（恢复请用 sitlctl restore）</span>
         <button class="btn btn-sm" id="backups-refresh">刷新</button>
       </div>
       <table class="tbl" id="backup-table">

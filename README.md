@@ -15,9 +15,9 @@
 
 | 组件 | 作用 | 谁管理 |
 |---|---|---|
-| **X-Plane 11 / 12** | 飞机物理、画面、HITL 插件宿主 | 外部，`hidctl` 只读探测 |
-| **INAV SITL**（Configurator 自带 `inav_SITL.exe`） | 飞控逻辑：接收机、混控、PID、导航 | `hidctl.cmd start sitl` |
-| **`scripts/hid2msp.py`** | 手柄/键盘 → MSP 接收机（TCP 5762） | `hidctl.cmd start bridge` |
+| **X-Plane 11 / 12** | 飞机物理、画面、HITL 插件宿主 | 外部，`sitlctl` 只读探测 |
+| **INAV SITL**（Configurator 自带 `inav_SITL.exe`） | 飞控逻辑：接收机、混控、PID、导航 | `sitlctl.cmd start sitl` |
+| **`scripts/hid2msp.py`** | 手柄/键盘 → MSP 接收机（TCP 5762） | `sitlctl.cmd start bridge` |
 | **INAV Configurator** | 通过 TCP 5760 配置 SITL | 外部 |
 | **INAV-X-Plane-HITL 插件** | X-Plane 里的飞机插件：传感器 + 控制 + OSD | X-Plane 加载 |
 
@@ -59,7 +59,7 @@ SITL UART4 ── 5763（MSP DisplayPort 画布，插件通过 5761 读取）
 5. HITL 插件把控制量写进 X-Plane，并绘制 OSD；
 6. X-Plane 把姿态/传感器数据回传插件，插件再通过 5761 回给 SITL。
 
-启动顺序是：`hidctl start sitl` → 等 5760–5763 监听 → `hidctl start bridge` → 你在 X-Plane 里连 5761、Configurator 连 5760。
+启动顺序是：`sitlctl start sitl` → 等 5760–5763 监听 → `sitlctl start bridge` → 你在 X-Plane 里连 5761、Configurator 连 5760。
 
 ---
 
@@ -69,9 +69,9 @@ SITL UART4 ── 5763（MSP DisplayPort 画布，插件通过 5761 读取）
 |---|---|---|
 | Windows | 10 / 11，64 位 | — |
 | Python | 3.10+（本机 3.12） | `python --version` |
-| INAV Configurator | **10.0.0**（自带 INAV 10 SITL） | `hidctl.cmd doctor` |
-| X-Plane | 11.55+ 或 12 | `hidctl.cmd doctor` |
-| HITL 插件 | v1.5.0（已装到 `NK_FPVSurfwing`） | `hidctl.cmd status` |
+| INAV Configurator | **10.0.0**（自带 INAV 10 SITL） | `sitlctl.cmd doctor` |
+| X-Plane | 11.55+ 或 12 | `sitlctl.cmd doctor` |
+| HITL 插件 | v1.5.0（已装到 `NK_FPVSurfwing`） | `sitlctl.cmd status` |
 | pygame | 仅手柄模式需要 | `python -m pip install pygame` |
 
 不需要真实飞控、真实接收机，也不需要自己编译 SITL 或插件。
@@ -116,7 +116,7 @@ C:\Program Files (x86)\INAV-Configurator_Win64_10.0.0\app-10.0.0\resources\sitl\
 & "C:\Program Files (x86)\INAV-Configurator_Win64_10.0.0\app-10.0.0\resources\sitl\windows\inav_SITL.exe" -v
 ```
 
-`hidctl` 会自动探测 `Program Files`、`Program Files (x86)`、`%LOCALAPPDATA%\Programs`
+`sitlctl` 会自动探测 `Program Files`、`Program Files (x86)`、`%LOCALAPPDATA%\Programs`
 下的 `INAV*` 目录；也可以用 `HIDCTL_SITL` 直接指定 exe：
 
 ```powershell
@@ -163,7 +163,7 @@ python scripts\hid2msp.py --list
 ```
 
 会打印设备名、轴数/按键数，并实时显示 `axes=[...] buttons=[...]`。轴编号因 SDL/Windows 而异，
-换手柄或换机器后建议跑一次 `.\hidctl.cmd setup joystick`。
+换手柄或换机器后建议跑一次 `.\sitlctl.cmd setup joystick`。
 
 ### 2.6 首次安装：必须跑 setup joystick / setup keyboard
 
@@ -172,16 +172,16 @@ python scripts\hid2msp.py --list
 
 ```powershell
 # 有手柄：标定轴、方向、开关
-.\hidctl.cmd setup joystick
+.\sitlctl.cmd setup joystick
 
 # 只用键盘：设置每个动作的键位（支持组合键）
-.\hidctl.cmd setup keyboard
+.\sitlctl.cmd setup keyboard
 ```
 
 两个向导都会在结束时写入 `config\hid2msp_inav.json` 并自动校验。该文件已被
 `.gitignore` 排除，不会随仓库分发；换机器/换手柄/换键位时重新跑对应向导即可。
 
-没有这个文件时，`hidctl.cmd start bridge` 会拒绝启动并提示先运行 `setup joystick` / `setup keyboard`；
+没有这个文件时，`sitlctl.cmd start bridge` 会拒绝启动并提示先运行 `setup joystick` / `setup keyboard`；
 即使强行启动，`hid2msp.py` 也会报 `no HID mapping configured` 或
 `keyboard is not configured`。
 
@@ -191,22 +191,22 @@ python scripts\hid2msp.py --list
 
 ```powershell
 # 启动 SITL + 手柄桥
-.\hidctl.cmd start
+.\sitlctl.cmd start
 
 # 看状态
-.\hidctl.cmd status
+.\sitlctl.cmd status
 ```
 
 SITL 的路径会自动探测：`HIDCTL_SITL` 环境变量优先，否则在
 `Program Files`、`Program Files (x86)`、`%LOCALAPPDATA%\Programs` 下找
 `INAV*` 目录里的 `resources\sitl\windows\inav_SITL.exe`，多个版本时取版本号最高的。
-本机探测结果可以用 `.\hidctl.cmd config show` 查看。
+本机探测结果可以用 `.\sitlctl.cmd config show` 查看。
 
 也可以直接用 Python：
 
 ```powershell
-python hidctl.py start
-python hidctl.py status
+python sitlctl.py start
+python sitlctl.py status
 ```
 
 然后手动完成 X-Plane 侧：
@@ -217,26 +217,26 @@ python hidctl.py status
 3. 进入飞行后：`Plugins → INAV HITL/SITL → Link → Connect to SITL → 127.0.0.1:5761`；
 4. 需要改参数时，Configurator 连 **TCP `127.0.0.1:5760`**。
 
-`sitl` 和 `bridge` 由 `hidctl.cmd` 管理；X-Plane 和 Configurator 由你自己启动。
+`sitl` 和 `bridge` 由 `sitlctl.cmd` 管理；X-Plane 和 Configurator 由你自己启动。
 
 ### 3.1 启动/停止命令
 
 ```powershell
-.\hidctl.cmd start              # SITL + bridge
-.\hidctl.cmd start sitl         # 只启动 SITL
-.\hidctl.cmd start bridge       # 只启动 bridge
-.\hidctl.cmd start bridge --input joystick   # 强制手柄，掉线时暂停发 RC
-.\hidctl.cmd start bridge --input keyboard   # 强制键盘
-.\hidctl.cmd start --follow     # 启动后持续跟随日志，Ctrl-C 只停止跟随
+.\sitlctl.cmd start              # SITL + bridge
+.\sitlctl.cmd start sitl         # 只启动 SITL
+.\sitlctl.cmd start bridge       # 只启动 bridge
+.\sitlctl.cmd start bridge --input joystick   # 强制手柄，掉线时暂停发 RC
+.\sitlctl.cmd start bridge --input keyboard   # 强制键盘
+.\sitlctl.cmd start --follow     # 启动后持续跟随日志，Ctrl-C 只停止跟随
 
-.\hidctl.cmd stop               # 先停 bridge，再停 SITL
-.\hidctl.cmd restart            # 全部重启
-.\hidctl.cmd restart sitl       # 只重启 SITL（bridge 自动重连）
+.\sitlctl.cmd stop               # 先停 bridge，再停 SITL
+.\sitlctl.cmd restart            # 全部重启
+.\sitlctl.cmd restart sitl       # 只重启 SITL（bridge 自动重连）
 
-.\hidctl.cmd logs bridge -n 100
-.\hidctl.cmd logs all -f
+.\sitlctl.cmd logs bridge -n 100
+.\sitlctl.cmd logs all -f
 
-.\hidctl.cmd config load      # 把 CLI 源文件写进 eeprom（详见第 5 节）
+.\sitlctl.cmd config load      # 把 CLI 源文件写进 eeprom（详见第 5 节）
 ```
 
 `start` 是幂等的；组件输出追加到 `logs\sitl.log`、`logs\bridge.log`，
@@ -263,7 +263,7 @@ hitl    installed v1.5.0  link: disconnected  (X-Plane plugin)
 不想记命令时可以用图形看板，布局参考 `docs/architecture.png` 的架构图：
 
 ```powershell
-python hidctl.py dashboard            # 或 cd dashboard && npm run dev
+python sitlctl.py dashboard            # 或 cd dashboard && npm run dev
 # 打开 http://127.0.0.1:7100/
 ```
 
@@ -271,15 +271,15 @@ python hidctl.py dashboard            # 或 cd dashboard && npm run dev
 
 - **实时架构图**：HID 控制器 → hid2msp → SITL（UART1–4）→ Configurator / HITL 插件 /
   X-Plane / OSD，节点和连线随进程与 TCP 连接状态点亮（每 2.5 秒刷新）；
-- **组件控制**：启动 / 停止 / 重启 SITL、bridge 或全部，等价 `hidctl start|stop|restart`；
+- **组件控制**：启动 / 停止 / 重启 SITL、bridge 或全部，等价 `sitlctl start|stop|restart`；
 - **状态卡片**：SITL、bridge、X-Plane、HITL 插件、eeprom 的运行状态、PID、版本、路径；
-- **设置**：通道反向（等价 `hidctl invert N --restart`）、`config check` /
+- **设置**：通道反向（等价 `sitlctl invert N --restart`）、`config check` /
   `config load`、eeprom 备份与恢复（恢复需二次确认）；
-- **日志**：`sitl` / `bridge` / `hidctl` 三份日志的跟随查看；
-- **自检**：一键运行 `hidctl doctor` 并按 PASS/FAIL 展示；
+- **日志**：`sitl` / `bridge` / `sitlctl` 三份日志的跟随查看；
+- **自检**：一键运行 `sitlctl doctor` 并按 PASS/FAIL 展示；
 - **通道映射**：当前 `hid2msp_inav.json` 的 CH1–CH9 映射、六段模式表和键盘键位。
 
-看板本身不持有任何状态，所有信息来自 `hidctl status --json`、`logs\*.log`、
+看板本身不持有任何状态，所有信息来自 `sitlctl status --json`、`logs\*.log`、
 `config\hid2msp_inav.json` 和 `netstat` 探测；后端是 `dashboard\server.py`
 （Python 标准库实现，无第三方依赖），前端是 `dashboard\static\` 下的原生 HTML/JS。
 只监听本机回环地址，不要暴露到局域网。
@@ -290,7 +290,7 @@ python hidctl.py dashboard            # 或 cd dashboard && npm run dev
 
 ### 4.1 通道表
 
-下面是一份运行 `hidctl.cmd setup joystick` 后的示例；仓库不附带默认映射，实际值以
+下面是一份运行 `sitlctl.cmd setup joystick` 后的示例；仓库不附带默认映射，实际值以
 `config\hid2msp_inav.json` 为准：
 
 | 通道 | 功能 | 来源 |
@@ -324,7 +324,7 @@ python hidctl.py dashboard            # 或 cd dashboard && npm run dev
 键盘输入只在 **X-Plane 是当前最上层窗口** 时生效；切到浏览器、终端或其他软件时，
 按键会被忽略，摇杆自动回中、油门保持、解锁状态不变，不会误触。
 
-当前本机的键位示例（`hidctl.cmd setup keyboard` 生成；仓库不附带默认键位）：
+当前本机的键位示例（`sitlctl.cmd setup keyboard` 生成；仓库不附带默认键位）：
 
 | 键 | 功能 |
 |---|---|
@@ -355,7 +355,7 @@ python hidctl.py dashboard            # 或 cd dashboard && npm run dev
 每个键都可以改成 **组合键**，例如解锁用 `ctrl+shift+space`：
 
 ```powershell
-.\hidctl.cmd setup keyboard
+.\sitlctl.cmd setup keyboard
 ```
 
 向导会逐个动作要求按键：
@@ -388,8 +388,8 @@ python hidctl.py dashboard            # 或 cd dashboard && npm run dev
 改完执行：
 
 ```powershell
-.\hidctl.cmd config check
-.\hidctl.cmd restart bridge
+.\sitlctl.cmd config check
+.\sitlctl.cmd restart bridge
 python scripts\hid2msp.py --keys     # 不接 SITL，直接看键盘通道
 ```
 
@@ -424,7 +424,7 @@ python scripts\hid2msp.py --keys     # 不接 SITL，直接看键盘通道
 |---|---|
 | `host` / `port` | SITL 的 RC UART，默认 `127.0.0.1:5762` |
 | `rate_hz` | RC 帧率，默认 50 Hz |
-| `axes[].axis` | pygame/SDL 轴编号，用 `--list` 或 `hidctl setup joystick` 确认 |
+| `axes[].axis` | pygame/SDL 轴编号，用 `--list` 或 `sitlctl setup joystick` 确认 |
 | `axes[].channel` | 目标 RC 通道（1–16） |
 | `axes[].kind` | `bipolar`（双向）、`unipolar`（单向）、`tri`（三档）、`binary`（二值）、`multi`（多档） |
 | `axes[].trim` | 中位/低端 PWM |
@@ -451,7 +451,7 @@ python scripts\hid2msp.py --keys     # 不接 SITL，直接看键盘通道
 同一只手柄在 macOS 和 Windows 上 SDL 的轴编号可能不同，换机器或换手柄后建议跑一次：
 
 ```powershell
-.\hidctl.cmd setup joystick
+.\sitlctl.cmd setup joystick
 ```
 
 向导会依次要求（每一步按 Enter 后采样约 2 秒）：
@@ -474,8 +474,8 @@ python scripts\hid2msp.py --keys     # 不接 SITL，直接看键盘通道
 > 所以副翼向右、油门向上、偏航向右都是"打满时 PWM 变大"，pitch 则是"拉满时 PWM 变小"。
 
 ```powershell
-.\hidctl.cmd setup joystick --no-write    # 只看结果，不写文件
-.\hidctl.cmd setup joystick --restart     # 写完自动重启 bridge
+.\sitlctl.cmd setup joystick --no-write    # 只看结果，不写文件
+.\sitlctl.cmd setup joystick --restart     # 写完自动重启 bridge
 ```
 
 某个通道检测不到明显变化时会重试 3 次；请确保只动向导要求的那一个摇杆/开关。
@@ -484,14 +484,14 @@ python scripts\hid2msp.py --keys     # 不接 SITL，直接看键盘通道
 如果向导完成后发现某个通道方向反了，不用重跑向导，直接翻转该通道：
 
 ```powershell
-.\hidctl.cmd invert 2 --restart     # 翻转 CH2 Pitch
+.\sitlctl.cmd invert 2 --restart     # 翻转 CH2 Pitch
 ```
 
 （`invert` 会切换该通道的 `reverse`，可加 `--restart` 立即让桥生效。）
 
-> 跑向导前建议先 `.\hidctl.cmd stop bridge`：向导会要求拨动 SWB，
+> 跑向导前建议先 `.\sitlctl.cmd stop bridge`：向导会要求拨动 SWB，
 > 而桥如果还在运行会把 SWB 当作解锁信号。向导结束后再
-> `.\hidctl.cmd start bridge`（或加 `--restart`）。
+> `.\sitlctl.cmd start bridge`（或加 `--restart`）。
 
 ---
 
@@ -507,8 +507,8 @@ SITL 启动时**只读** `config\runtime\plane.bin`（eeprom）。
 ### 5.1 自动加载（推荐）
 
 ```powershell
-.\hidctl.cmd start sitl
-.\hidctl.cmd config load
+.\sitlctl.cmd start sitl
+.\sitlctl.cmd config load
 ```
 
 `config load` 会通过 TCP 5760 发送 `#` 进入 INAV CLI，把
@@ -516,7 +516,7 @@ SITL 启动时**只读** `config\runtime\plane.bin`（eeprom）。
 并等待 SITL 重启、端口重新监听。
 
 - 默认端口 5760。**Configurator 正连着 5760 时请先 Disconnect**（每个 UART 只允许一个客户端）；
-  或者改用空闲的 UART，例如 `.\hidctl.cmd config load --port 5761`。
+  或者改用空闲的 UART，例如 `.\sitlctl.cmd config load --port 5761`。
 - `--file <path>` 换配置文件；`--no-save` 只发送不保存。
 - 结束会打印错误行数量；像 `#wp 0 invalid` 这种来自 `diff all` 的注释行会被忽略。
 
@@ -531,7 +531,7 @@ SITL 启动时**只读** `config\runtime\plane.bin`（eeprom）。
 改配置前建议先备份：
 
 ```powershell
-.\hidctl.cmd backup eeprom --name before-fc-change
+.\sitlctl.cmd backup eeprom --name before-fc-change
 ```
 
 > 本机验证使用的是 **INAV SITL 10.0.0**（Configurator 10.0.0 自带）：
@@ -542,10 +542,10 @@ SITL 启动时**只读** `config\runtime\plane.bin`（eeprom）。
 ### 5.3 备份 / 恢复 / 重置
 
 ```powershell
-.\hidctl.cmd backup eeprom [--name 标签]
-.\hidctl.cmd backups
-.\hidctl.cmd restore eeprom config\runtime\backups\plane-20261110-151844.bin --yes
-.\hidctl.cmd reset eeprom --yes
+.\sitlctl.cmd backup eeprom [--name 标签]
+.\sitlctl.cmd backups
+.\sitlctl.cmd restore eeprom config\runtime\backups\plane-20261110-151844.bin --yes
+.\sitlctl.cmd reset eeprom --yes
 ```
 
 `restore` 会先停组件、默认再备份当前 eeprom，然后覆盖并启动；
@@ -600,7 +600,7 @@ aux 8 28 1 1950 2050  # CH6 SWC -> NAV WP
 
 ```text
 config\INAV_SITL_MINIMAL_NODEFAULTS.txt   人可读的 CLI 源文件
-        │  只在 Configurator CLI 或 hidctl config load 时手动加载
+        │  只在 Configurator CLI 或 sitlctl config load 时手动加载
         ▼
 config\runtime\plane.bin                  32 KB 飞控 eeprom
         │  SITL 每次启动用 --path 读取
@@ -609,7 +609,7 @@ INAV SITL 运行时配置
 ```
 
 - 改 `.txt` **不会**自动影响正在运行的 SITL；必须 `config load` 或手动加载并 `save`；
-- `hidctl` 只把 `plane.bin` 传给 SITL，不读 `.txt`；
+- `sitlctl` 只把 `plane.bin` 传给 SITL，不读 `.txt`；
 - `plane.bin` 不存在时 SITL 会生成默认配置，需要加载一次；
 - 不要直接编辑 `plane.bin`（二进制），用 Configurator/CLI 修改后 `save`；
 - 要让仓库可复现，改完后在 CLI 执行 `diff all`，把输出更新到
@@ -621,7 +621,7 @@ INAV SITL 运行时配置
 
 ```text
 Joystick-for-iNav-XPlane11-SITL\
-├─ hidctl.cmd / hidctl.py       统一入口：启停、状态、日志、备份、恢复、配置加载
+├─ sitlctl.cmd / sitlctl.py       统一入口：启停、状态、日志、备份、恢复、配置加载
 ├─ scripts\                     桥、键盘、标定、日志泵、MSP 调试工具
 ├─ config\
 │  ├─ hid2msp_inav.json         本机映射（setup 生成，已忽略）
@@ -631,8 +631,8 @@ Joystick-for-iNav-XPlane11-SITL\
 │  └─ runtime\
 │     ├─ plane.bin              SITL 每次启动读取的 eeprom
 │     └─ backups\               eeprom 备份（忽略）
-├─ run\                         PID、hidctl.lock（忽略）
-├─ logs\                        sitl/bridge/hidctl/observe/capture（忽略）
+├─ run\                         PID、sitlctl.lock（忽略）
+├─ logs\                        sitl/bridge/sitlctl/observe/capture（忽略）
 ├─ 3rdparty\                    INAV/HITL 源码参考（不参与运行，忽略）
 └─ docs\                        历史文档与图
 ```
@@ -643,7 +643,7 @@ Joystick-for-iNav-XPlane11-SITL\
 | SITL 源配置 | `config\INAV_SITL_MINIMAL_NODEFAULTS.txt` | 人/Configurator CLI | 可读写的 CLI 源文件，加载后生效 |
 | HID 映射 | `config\hid2msp_inav.json` | `hid2msp.py` | 轴/按键/键盘 → CH1–CH9；`setup` 生成，已忽略 |
 | 标定结果 | `config\calibration.json` | 人/`calibrate_hid.py` | 可选，忽略 |
-| 运行状态 | `run\*.pid`、`run\hidctl.lock` | `hidctl` | 进程管理与互斥 |
+| 运行状态 | `run\*.pid`、`run\sitlctl.lock` | `sitlctl` | 进程管理与互斥 |
 | 日志 | `logs\` | 人 | 排错、MSP 抓包、观察记录 |
 
 > `config\runtime\`、`run\`、`logs\` 都是运行时目录，已被 `.gitignore` 排除。
@@ -722,10 +722,10 @@ AUX 表丢失时，重新加载 `config\INAV_SITL_MINIMAL_NODEFAULTS.txt`。
 或者直接用：
 
 ```powershell
-.\hidctl.cmd config load
+.\sitlctl.cmd config load
 ```
 
-从非全新 eeprom 恢复时，先 `.\hidctl.cmd backup eeprom`；遇到 SITL 崩溃时，
+从非全新 eeprom 恢复时，先 `.\sitlctl.cmd backup eeprom`；遇到 SITL 崩溃时，
 删除/替换 eeprom 让 SITL 生成全新配置，再加载 CLI。
 
 ### 7.8 保存流程（RAM → eeprom → Git）
@@ -740,7 +740,7 @@ AUX 表丢失时，重新加载 `config\INAV_SITL_MINIMAL_NODEFAULTS.txt`。
 确认参数无误后再备份一份：
 
 ```powershell
-.\hidctl.cmd backup eeprom --name after-fc-change
+.\sitlctl.cmd backup eeprom --name after-fc-change
 ```
 
 ---
@@ -776,15 +776,15 @@ AUX 表丢失时，重新加载 `config\INAV_SITL_MINIMAL_NODEFAULTS.txt`。
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| `couldn't create signal pipe, Win32 error 5` | INAV SITL 是 Cygwin 程序，需要创建命名管道；受限沙箱/无桌面会话里会被拒绝 | 在普通 PowerShell 窗口里运行 `hidctl.cmd`；不要在受限沙箱中启动 SITL |
+| `couldn't create signal pipe, Win32 error 5` | INAV SITL 是 Cygwin 程序，需要创建命名管道；受限沙箱/无桌面会话里会被拒绝 | 在普通 PowerShell 窗口里运行 `sitlctl.cmd`；不要在受限沙箱中启动 SITL |
 | `SITL not found` | 没装 Configurator 或路径不同 | 设 `HIDCTL_SITL` 指向 `inav_SITL.exe` |
-| `SITL ports already in use` | 旧 SITL 没退 | `.\hidctl.cmd stop`，再用 `netstat -ano | findstr 5760` 确认 |
-| `bridge exited immediately` | pygame 缺失且键盘不可用，或配置错误 | 看 `logs\bridge.log`；`.\hidctl.cmd doctor` |
+| `SITL ports already in use` | 旧 SITL 没退 | `.\sitlctl.cmd stop`，再用 `netstat -ano | findstr 5760` 确认 |
+| `bridge exited immediately` | pygame 缺失且键盘不可用，或配置错误 | 看 `logs\bridge.log`；`.\sitlctl.cmd doctor` |
 | 键盘没反应 | X-Plane 不是前台窗口（`foreground_only`），或焦点在管理员权限的程序上 | 把 X-Plane 切到前台；必要时用普通权限运行 |
-| 提示 `another hidctl operation is in progress` | 上次 hidctl 被关闭，`run\hidctl.lock` 残留 | `.\hidctl.cmd unlock`；新版会按锁里的 PID 自动清理已经退出的进程 |
+| 提示 `another sitlctl operation is in progress` | 上次 sitlctl 被关闭，`run\sitlctl.lock` 残留 | `.\sitlctl.cmd unlock`；新版会按锁里的 PID 自动清理已经退出的进程 |
 | 手柄没反应 | 没装 pygame，或轴编号不同 | `python scripts\hid2msp.py --list` 看轴/按键编号，再改 JSON |
 | HITL 菜单不出现 | 没加载 INAV Surfwing（插件是 Aircraft 插件） | 加载该机型；勾选 `Show extra aircraft from old versions` |
-| `unable to arm no rc link` | bridge 没运行或没连上 5762 | `.\hidctl.cmd status`；`.\hidctl.cmd start bridge` |
+| `unable to arm no rc link` | bridge 没运行或没连上 5762 | `.\sitlctl.cmd status`；`.\sitlctl.cmd start bridge` |
 | `SUPPORTED OSD TYPE NOT FOUND` | 没有 MSP DisplayPort / HD OSD | UART4 设 `MSP DisplayPort`，OSD video `AVATAR` |
 | SITL 版本不匹配 | eeprom 与当前 SITL 版本不一致 | 用当前版本重新生成 eeprom 并加载 CLI；必要时切回对应 Configurator |
 
@@ -795,7 +795,7 @@ pygame/手柄、键盘、HID 配置、eeprom、四个端口。
 
 `inav_SITL.exe` 是控制台程序。如果它附着在启动它的终端/控制台上，**关闭那个窗口**
 时 Windows 会给它发 `CTRL_CLOSE_EVENT`，Cygwin 转成 SIGHUP，进程以
-`0xC000013A`（STATUS_CONTROL_C_EXIT）退出。这个退出不经过 `hidctl stop`，
+`0xC000013A`（STATUS_CONTROL_C_EXIT）退出。这个退出不经过 `sitlctl stop`，
 所以 `logs\sitl.log` 没有 `stop sitl` 记录，事件查看器也没有崩溃报告，
 看起来就像“莫名其妙消失”。
 
@@ -807,29 +807,29 @@ macOS 分支用 `start_new_session=True`（setsid）脱离终端；Windows 分�
 都不再附着控制台：
 
 - 关掉 PowerShell 窗口、IDE 终端、SSH 会话都不影响 SITL/bridge；
-- `hidctl status` 仍用 PID 文件管理它们；
-- `hidctl stop` 对无控制台的进程走 `taskkill /T /F`；
-- 想重启栈请用 `hidctl restart`，不要靠关窗口。
+- `sitlctl status` 仍用 PID 文件管理它们；
+- `sitlctl stop` 对无控制台的进程走 `taskkill /T /F`；
+- 想重启栈请用 `sitlctl restart`，不要靠关窗口。
 
 如果以后还看到 SITL 消失，先看 `logs\sitl.log` 有没有 `stop sitl` 头：
-有就是 hidctl 停的，没有就是外部原因（控制台关闭、被任务管理器结束、崩溃）。
+有就是 sitlctl 停的，没有就是外部原因（控制台关闭、被任务管理器结束、崩溃）。
 
 ### 9.2 多终端与重复进程
 
 `run\*.pid`、`logs\` 都在仓库目录里，同一份仓库的多个终端共享：
 
-- **终端 A 的 `hidctl status` 能看到终端 B 用 `hidctl` 起的 SITL/bridge**，
+- **终端 A 的 `sitlctl status` 能看到终端 B 用 `sitlctl` 起的 SITL/bridge**，
   因为读的是同一份 PID 文件；
 - `start` 是幂等的，已经在运行就直接返回；
 - 启动 SITL 前会检查 **任何 `inav_SITL.exe` 进程**（不只看端口），
   启动 bridge 前会检查 **5762 上已连接的 Python 客户端**，
   所以就算 PID 文件丢了也不会重复起第二份；
-- 不由 `hidctl` 启动的进程（手工运行、另一个仓库副本、Configurator 拉起的 SITL）
+- 不由 `sitlctl` 启动的进程（手工运行、另一个仓库副本、Configurator 拉起的 SITL）
   会在 `status` 里显示为 `stray`：
 
   ```text
-  stray   pid 2212  inav_SITL.exe  (inav_SITL not managed by this hidctl)
-  stray   pid 4820  python3.12.exe (connected to 5762, not managed by this hidctl)
+  stray   pid 2212  inav_SITL.exe  (inav_SITL not managed by this sitlctl)
+  stray   pid 4820  python3.12.exe (connected to 5762, not managed by this sitlctl)
   ```
 
   此时 `start` 会拒绝启动并提示先停掉这些进程。
@@ -857,12 +857,12 @@ PID 文件现在记录 **PID + 进程创建时间**（`run\sitl.pid` 两行）�
   这条是排查“莫名其妙死掉”的关键，不再需要外部监控；
 - logpump 同时维护 `run\sitl.pid` / `run\bridge.pid`，进程退出时删除。
 
-`logs\hidctl.log` 是 **hidctl 自己的操作日志**：每条命令、spawn/stop、`config load`、
+`logs\sitlctl.log` 是 **sitlctl 自己的操作日志**：每条命令、spawn/stop、`config load`、
 `setup`、`invert`、`backup/restore/reset` 和错误都会记录时间戳：
 
 ```powershell
-.\hidctl.cmd logs hidctl -n 20
-.\hidctl.cmd logs all -f
+.\sitlctl.cmd logs sitlctl -n 20
+.\sitlctl.cmd logs all -f
 ```
 
 ### 9.4 MSP 调试工具
@@ -885,8 +885,8 @@ HITL 插件固定连 `127.0.0.1:5761`，所以用一个用户态 TCP tap 最方�
 不需要装 pcap 驱动）：
 
 ```powershell
-.\hidctl.cmd stop
-.\hidctl.cmd capture --seconds 180
+.\sitlctl.cmd stop
+.\sitlctl.cmd capture --seconds 180
 ```
 
 `capture` 会临时启动：
@@ -974,7 +974,7 @@ A：默认 `foreground_only = true`，只有 X-Plane 前台才响应。想全局
 
 **Q：怎么把解锁设成组合键？**
 
-A：`.\hidctl.cmd setup keyboard`，在 `Arm / disarm` 步骤按住 `Ctrl+Shift` 再按 `Space`，
+A：`.\sitlctl.cmd setup keyboard`，在 `Arm / disarm` 步骤按住 `Ctrl+Shift` 再按 `Space`，
 得到 `ctrl+shift+space`；也可以直接改 `keyboard.keys.arm`。
 
 **Q：手柄和键盘谁优先？**
@@ -983,8 +983,8 @@ A：`keyboard.source`：`auto` 有手柄用手柄，否则键盘；`hid` 强制�
 
 **Q：启动 bridge 提示 `no HID mapping configured` / `keyboard is not configured`？**
 
-A：还没有生成本机配置。先跑 `.\hidctl.cmd setup joystick`（手柄）或
-`.\hidctl.cmd setup keyboard`（键盘），会写出 `config\hid2msp_inav.json`。
+A：还没有生成本机配置。先跑 `.\sitlctl.cmd setup joystick`（手柄）或
+`.\sitlctl.cmd setup keyboard`（键盘），会写出 `config\hid2msp_inav.json`。
 
 **Q：手柄飞行中拔掉会怎样？**
 
@@ -995,7 +995,7 @@ SITL 进入 failsafe；手柄重新连上后**立即切回手柄/恢复发帧**�
 **Q：Configurator 连不上 5760？**
 
 A：每个 UART 只允许一个客户端。先断开其他 Configurator/CLI 会话；
-`hidctl config load` 也会占用 5760，用完会释放。
+`sitlctl config load` 也会占用 5760，用完会释放。
 
 **Q：SITL 为什么无声退出？**
 
@@ -1009,8 +1009,8 @@ Glide 元素保持隐藏。
 
 **Q：怎么恢复一份干净配置？**
 
-A：`.\hidctl.cmd backup eeprom --name before` → `.\hidctl.cmd reset eeprom --yes` →
-`.\hidctl.cmd start sitl` → `.\hidctl.cmd config load`。
+A：`.\sitlctl.cmd backup eeprom --name before` → `.\sitlctl.cmd reset eeprom --yes` →
+`.\sitlctl.cmd start sitl` → `.\sitlctl.cmd config load`。
 
 **Q：这套配置能直接上真机吗？**
 
@@ -1022,7 +1022,7 @@ A：不能。它只用于 SITL；真机需要重新做传感器校准、舵机�
 
 | 方面 | main | windows |
 |---|---|---|
-| 入口 | `./hidctl`（无扩展名、可执行位） | `hidctl.cmd` + `hidctl.py` |
+| 入口 | `./sitlctl`（无扩展名、可执行位） | `sitlctl.cmd` + `sitlctl.py` |
 | 进程管理 | `lsof` / `pgrep` / `killpg` / `SIGKILL` | `OpenProcess` / `QueryFullProcessImageNameW` / `taskkill` / `CTRL_BREAK` |
 | 后台方式 | `start_new_session=True`（setsid） | `DETACHED_PROCESS`，不附着控制台 |
 | 存活探测 | `os.kill(pid, 0)` | `GetExitCodeProcess`（Windows 上 `os.kill` 会直接杀进程） |

@@ -28,3 +28,6 @@ __pycache__/
 # User HID mapping profiles and auto config backups (local data)
 /config/profiles/
 /config/runtime/hid2msp-backups/
+
+# Cygwin installer cache residue (not project files)
+/https%3a%2f%2f*/

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""hidctl (Windows) - manage INAV SITL and the HID-to-MSP bridge.
+"""sitlctl (Windows) - manage INAV SITL and the HID-to-MSP bridge.
 
 This file is the Windows implementation.  The macOS implementation lives on
 the ``main`` branch; the two are intentionally separate.
@@ -25,7 +25,7 @@ from datetime import datetime
 from pathlib import Path
 
 if sys.platform != "win32":
-    sys.exit("hidctl.py is the Windows implementation; use the main branch on macOS.")
+    sys.exit("sitlctl.py is the Windows implementation; use the main branch on macOS.")
 
 VERSION = "2.0.0"
 
@@ -40,7 +40,7 @@ HID_CONFIG = CONFIG / "hid2msp_inav.json"
 BRIDGE = ROOT / "scripts" / "hid2msp.py"
 LOGPUMP = ROOT / "scripts" / "logpump.py"
 MSP_TAP = ROOT / "scripts" / "msp_tap.py"
-HIDCTL_LOG = LOGS / "hidctl.log"
+HIDCTL_LOG = LOGS / "sitlctl.log"
 
 PORTS = (5760, 5761, 5762, 5763)
 COMPONENTS = ("sitl", "bridge")
@@ -271,12 +271,12 @@ def now() -> str:
 
 
 def err(message: str) -> None:
-    print(f"hidctl: {message}", file=sys.stderr)
+    print(f"sitlctl: {message}", file=sys.stderr)
     audit(f"ERROR {message}")
 
 
 def audit(message: str) -> None:
-    """Append one timestamped line to logs\\hidctl.log (never raises)."""
+    """Append one timestamped line to logs\\sitlctl.log (never raises)."""
     try:
         LOGS.mkdir(parents=True, exist_ok=True)
         with HIDCTL_LOG.open("a", encoding="utf-8") as fh:
@@ -592,7 +592,7 @@ def find_sitl() -> Path | None:
 def spawn(component: str, cmd: list[str]) -> int | None:
     """Start cmd under the log pump; return the child PID or None.
 
-    The pump keeps running after hidctl exits, timestamps every output line,
+    The pump keeps running after sitlctl exits, timestamps every output line,
     records the child's exit code, and writes/removes run\\<component>.pid.
     """
     ensure_dirs()
@@ -780,8 +780,8 @@ def start_bridge(wait: bool = True, input_source: str | None = None) -> int:
 
     if not HID_CONFIG.is_file():
         err(f"HID config not found: {HID_CONFIG}")
-        err("run: .\\hidctl.cmd setup joystick   (gamepad)")
-        err("or:  .\\hidctl.cmd setup keyboard (keyboard only)")
+        err("run: .\\sitlctl.cmd setup joystick   (gamepad)")
+        err("or:  .\\sitlctl.cmd setup keyboard (keyboard only)")
         return 1
     if not BRIDGE.is_file():
         err(f"bridge script not found: {BRIDGE}")
@@ -1198,12 +1198,12 @@ def cmd_status(as_json: bool) -> int:
         for item in data["stray"]["sitl"]:
             print(
                 f"stray   pid {item['pid']}  {item['name']}  "
-                "(inav_SITL not managed by this hidctl)"
+                "(inav_SITL not managed by this sitlctl)"
             )
         for item in data["stray"]["bridge"]:
             print(
                 f"stray   pid {item['pid']}  {item['name']}  "
-                "(connected to 5762, not managed by this hidctl)"
+                "(connected to 5762, not managed by this sitlctl)"
             )
 
     ok = (
@@ -1227,7 +1227,7 @@ def tail_lines(path: Path, count: int) -> list[str]:
 
 
 def cmd_logs(component: str, follow: bool, lines: int) -> int:
-    names = ["sitl", "bridge", "hidctl"] if component == "all" else [component]
+    names = ["sitl", "bridge", "sitlctl"] if component == "all" else [component]
     paths = [log_file(name) for name in names]
 
     if follow:
@@ -1405,7 +1405,7 @@ def cmd_reset(no_backup: bool, yes: bool) -> int:
         "next: Configurator -> TCP 127.0.0.1:5760 -> CLI -> paste "
         "config\\INAV_SITL_MINIMAL_NODEFAULTS.txt -> save"
     )
-    print("then: hidctl.cmd start bridge")
+    print("then: sitlctl.cmd start bridge")
     return rc
 
 
@@ -1566,7 +1566,7 @@ def validate_config(path: Path) -> list[str]:
                 has_mapping = has_mapping or bool(keys)
 
     if not has_mapping:
-        errors.append("no mappings configured; run: .\\hidctl.cmd setup joystick (or setup keyboard)")
+        errors.append("no mappings configured; run: .\\sitlctl.cmd setup joystick (or setup keyboard)")
 
     return errors
 
@@ -1622,7 +1622,7 @@ def cmd_invert(channel: int, restart: bool = False) -> int:
     if restart:
         stop_component("bridge")
         return start_bridge()
-    print("next: .\\hidctl.cmd restart bridge")
+    print("next: .\\sitlctl.cmd restart bridge")
     return 0
 
 
@@ -1694,7 +1694,7 @@ def cmd_config_load(file: str | None, port: int, save: bool) -> int:
         err(f"CLI file not found: {path}")
         return 1
     if not port_open(port):
-        err(f"SITL is not listening on 127.0.0.1:{port}; run 'hidctl.cmd start sitl' first")
+        err(f"SITL is not listening on 127.0.0.1:{port}; run 'sitlctl.cmd start sitl' first")
         return 1
 
     commands = _cli_commands(path)
@@ -2012,7 +2012,7 @@ def cmd_setup(no_write: bool = False, restart: bool = False) -> int:
     data["axes"] = axes
     data["buttons"] = buttons
     data["constants"] = {"9": 2000}
-    data["notes"] = f"Calibrated with hidctl setup joystick on Windows: {pad.name}."
+    data["notes"] = f"Calibrated with sitlctl setup joystick on Windows: {pad.name}."
     data["channel_map"] = {
         "1": f"Roll (axis{detected[0][0]})",
         "2": f"Pitch (axis{detected[1][0]})",
@@ -2071,7 +2071,7 @@ def cmd_setup(no_write: bool = False, restart: bool = False) -> int:
         rc = start_bridge()
         if rc != 0:
             return rc
-    print("next: .\\hidctl.cmd restart bridge   (or rerun with --restart)")
+    print("next: .\\sitlctl.cmd restart bridge   (or rerun with --restart)")
     return 0
 
 
@@ -2225,7 +2225,7 @@ def cmd_setup_keyboard(no_write: bool = False, restart: bool = False) -> int:
         if rc != 0:
             return rc
         return 0
-    print("next: .\\hidctl.cmd restart bridge   (or rerun with --restart)")
+    print("next: .\\sitlctl.cmd restart bridge   (or rerun with --restart)")
     return 0
 
 
@@ -2241,7 +2241,7 @@ def cmd_capture(seconds: float) -> int:
     """
     ensure_dirs()
     if component_running("sitl")[0] or component_running("bridge")[0]:
-        err("stop the running stack first: .\\hidctl.cmd stop")
+        err("stop the running stack first: .\\sitlctl.cmd stop")
         return 1
     for port in (5761, 5860, 5861, 5862, 5863):
         if port_open(port):
@@ -2445,7 +2445,7 @@ def _lock_owner_pid(lock: Path) -> int | None:
 
 def acquire_lock() -> bool:
     ensure_dirs()
-    lock = RUN / "hidctl.lock"
+    lock = RUN / "sitlctl.lock"
     while True:
         try:
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -2474,7 +2474,7 @@ def acquire_lock() -> bool:
                     pass
 
             detail = f" pid {owner}" if owner is not None else ""
-            err(f"another hidctl operation is in progress (run\\hidctl.lock{detail})")
+            err(f"another sitlctl operation is in progress (run\\sitlctl.lock{detail})")
             return False
 
 
@@ -2493,31 +2493,31 @@ def cmd_dashboard(host: str, port: int) -> int:
 
 
 def cmd_unlock(force: bool = False) -> int:
-    lock = RUN / "hidctl.lock"
+    lock = RUN / "sitlctl.lock"
     if not lock.is_file():
         print("no lock file")
         return 0
     owner = _lock_owner_pid(lock)
     if owner is not None and owner != os.getpid() and pid_exists(owner) and not force:
-        err(f"run\\hidctl.lock is held by running hidctl pid {owner}")
-        err("wait for it to finish, or use: hidctl.cmd unlock --force")
+        err(f"run\\sitlctl.lock is held by running sitlctl pid {owner}")
+        err("wait for it to finish, or use: sitlctl.cmd unlock --force")
         return 1
     try:
         lock.unlink()
     except OSError as exc:
-        err(f"cannot remove run\\hidctl.lock: {exc}")
+        err(f"cannot remove run\\sitlctl.lock: {exc}")
         return 1
     if owner is not None:
-        print(f"removed run\\hidctl.lock (owner pid {owner})")
+        print(f"removed run\\sitlctl.lock (owner pid {owner})")
     else:
-        print("removed run\\hidctl.lock")
+        print("removed run\\sitlctl.lock")
     audit("unlock")
     return 0
 
 
 def release_lock() -> None:
     try:
-        (RUN / "hidctl.lock").unlink()
+        (RUN / "sitlctl.lock").unlink()
     except OSError:
         pass
 
@@ -2527,7 +2527,7 @@ def release_lock() -> None:
 # ---------------------------------------------------------------------------
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="hidctl",
+        prog="sitlctl",
         description="SITL Helper: manage INAV SITL and the HID-to-MSP bridge on Windows. X-Plane is external.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -2579,7 +2579,7 @@ def build_parser() -> argparse.ArgumentParser:
         "component",
         nargs="?",
         default="all",
-        choices=("all", "sitl", "bridge", "hidctl"),
+        choices=("all", "sitl", "bridge", "sitlctl"),
     )
     sp.add_argument("-f", "--follow", action="store_true")
     sp.add_argument("-n", "--lines", type=int, default=50)
@@ -2636,7 +2636,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     capture.add_argument("--seconds", type=float, default=180.0, help="capture duration (default 180)")
 
-    unlock = sub.add_parser("unlock", help="remove a stale run\\hidctl.lock")
+    unlock = sub.add_parser("unlock", help="remove a stale run\\sitlctl.lock")
     unlock.add_argument("--force", action="store_true", help="remove even if the owner process is still alive")
 
     sub.add_parser("version")
@@ -2715,7 +2715,7 @@ def main(argv: list[str] | None = None) -> int:
         if command == "unlock":
             return cmd_unlock(args.force)
         if command == "version":
-            print(f"hidctl {VERSION} (windows)")
+            print(f"sitlctl {VERSION} (windows)")
             return 0
         if command == "dashboard":
             return cmd_dashboard(args.host, args.port)

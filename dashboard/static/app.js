@@ -299,7 +299,7 @@ async function loadConfig() {
     const kb = cfg.keyboard || {};
     const kbByChannel = keysByChannel(kb.keys || {});
     if (!cfg.exists) {
-      tbody.innerHTML = `<tr><td colspan="5" class="hint">config/hid2msp_inav.json 不存在，先运行 hidctl setup</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="5" class="hint">config/hid2msp_inav.json 不存在，先运行 sitlctl setup</td></tr>`;
     } else {
       for (const row of cfg.channels || []) {
         const tr = document.createElement("tr");
@@ -955,7 +955,7 @@ function renderKbGlobals() {
 async function openEditor() {
   try {
     const raw = await api("/api/config/raw");
-    if (!raw.exists) { toast("配置文件不存在，先运行 hidctl setup", true); return; }
+    if (!raw.exists) { toast("配置文件不存在，先运行 sitlctl setup", true); return; }
     editorDraft = JSON.parse(raw.text);
     $("#editor-path").textContent = raw.path || "";
   } catch (err) {

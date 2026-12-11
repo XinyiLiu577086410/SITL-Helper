@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run a child process and copy its output to a log with timestamps.
 
-Started in the background by hidctl so SITL/bridge keep running after hidctl
+Started in the background by sitlctl so SITL/bridge keep running after sitlctl
 exits, while every line gets a timestamp and the child's exit code is logged.
 """
 

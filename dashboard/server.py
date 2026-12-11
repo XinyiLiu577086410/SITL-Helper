@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """SITL Helper dashboard server.
 
-A small standard-library HTTP server that wraps ``hidctl.py`` and serves the
+A small standard-library HTTP server that wraps ``sitlctl.py`` and serves the
 web dashboard. It owns no state of its own: every piece of information comes
-from ``hidctl status --json``, the log files, the HID mapping JSON and
+from ``sitlctl status --json``, the log files, the HID mapping JSON and
 ``netstat`` link probing.
 
 Run:
@@ -30,7 +30,7 @@ from urllib.parse import parse_qs, urlparse
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 STATIC = HERE / "static"
-HIDCTL = ROOT / "hidctl.py"
+SITLCTL = ROOT / "sitlctl.py"
 LOGS = ROOT / "logs"
 HID_CONFIG = ROOT / "config" / "hid2msp_inav.json"
 BACKUPS = ROOT / "config" / "runtime" / "backups"
@@ -62,13 +62,13 @@ CONTENT_TYPES = {
 
 
 # ---------------------------------------------------------------------------
-# hidctl wrappers
+# sitlctl wrappers
 # ---------------------------------------------------------------------------
-def run_hidctl(*args: str, timeout: float = 90.0) -> tuple[int, str]:
-    """Run hidctl.py and return (exit code, combined output)."""
+def run_sitlctl(*args: str, timeout: float = 90.0) -> tuple[int, str]:
+    """Run sitlctl.py and return (exit code, combined output)."""
     try:
         proc = subprocess.run(
-            [sys.executable, str(HIDCTL), *args],
+            [sys.executable, str(SITLCTL), *args],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -79,13 +79,13 @@ def run_hidctl(*args: str, timeout: float = 90.0) -> tuple[int, str]:
         )
         return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
     except subprocess.TimeoutExpired:
-        return 124, f"hidctl {' '.join(args)} timed out after {timeout:.0f}s"
+        return 124, f"sitlctl {' '.join(args)} timed out after {timeout:.0f}s"
     except OSError as exc:
         return 1, str(exc)
 
 
 class StatusCache:
-    """``hidctl status --json`` takes ~1-2 s; cache it briefly."""
+    """``sitlctl status --json`` takes ~1-2 s; cache it briefly."""
 
     TTL = 1.5
 
@@ -102,7 +102,7 @@ class StatusCache:
         with self._lock:
             if self._data is not None and time.monotonic() - self._stamp < self.TTL:
                 return self._data
-        rc, out = run_hidctl("status", "--json", timeout=30)
+        rc, out = run_sitlctl("status", "--json", timeout=30)
         data: dict
         try:
             data = json.loads(out)
@@ -353,7 +353,7 @@ DOCTOR_RE = re.compile(r"^(PASS|FAIL|WARN)\s+(.*)$")
 
 
 def api_doctor() -> dict:
-    rc, out = run_hidctl("doctor", timeout=60)
+    rc, out = run_sitlctl("doctor", timeout=60)
     checks = []
     notes = []
     for line in out.splitlines():
@@ -370,7 +370,7 @@ def api_action(action: str, component: str) -> dict:
     argv = [action]
     if component != "all":
         argv.append(component)
-    rc, out = run_hidctl(*argv, timeout=120)
+    rc, out = run_sitlctl(*argv, timeout=120)
     STATUS.invalidate()
     return {"rc": rc, "output": out.strip()}
 
@@ -379,7 +379,7 @@ def api_invert(channel: int) -> dict:
     """Toggle reverse on one RC channel and restart the bridge."""
     if not 1 <= channel <= 16:
         return {"rc": 2, "output": "channel must be 1-16"}
-    rc, out = run_hidctl("invert", str(channel), "--restart", timeout=60)
+    rc, out = run_sitlctl("invert", str(channel), "--restart", timeout=60)
     STATUS.invalidate()
     return {"rc": rc, "output": out.strip()}
 
@@ -387,7 +387,7 @@ def api_invert(channel: int) -> dict:
 def api_config_op(op: str) -> dict:
     if op not in {"check", "load"}:
         return {"rc": 2, "output": "op must be check or load"}
-    rc, out = run_hidctl("config", op, timeout=90)
+    rc, out = run_sitlctl("config", op, timeout=90)
     STATUS.invalidate()
     return {"rc": rc, "output": out.strip()}
 
@@ -476,7 +476,7 @@ def backup_current_config() -> str:
 def restart_bridge_note() -> str:
     bridge = (STATUS.get() or {}).get("bridge") or {}
     if bridge.get("pid"):
-        rc, out = run_hidctl("restart", "bridge", timeout=90)
+        rc, out = run_sitlctl("restart", "bridge", timeout=90)
         STATUS.invalidate()
         tail = out.strip().splitlines()
         return f"bridge 已重启（rc={rc}）" + (f"：{tail[-1]}" if tail else "")
@@ -599,7 +599,7 @@ def api_backup(label: str) -> dict:
     argv = ["backup", "eeprom"]
     if label:
         argv += ["--name", label]
-    rc, out = run_hidctl(*argv, timeout=30)
+    rc, out = run_sitlctl(*argv, timeout=30)
     return {"rc": rc, "output": out.strip()}
 
 
@@ -628,7 +628,7 @@ def api_restore(name: str) -> dict:
     target = (BACKUPS / name).resolve()
     if BACKUPS.resolve() not in target.parents or not target.is_file():
         return {"rc": 2, "output": f"backup not found: {name}"}
-    rc, out = run_hidctl("restore", "eeprom", str(target), "--yes", timeout=120)
+    rc, out = run_sitlctl("restore", "eeprom", str(target), "--yes", timeout=120)
     STATUS.invalidate()
     return {"rc": rc, "output": out.strip()}
 
@@ -682,7 +682,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if route == "/api/logs":
             source = query.get("src", ["bridge"])[0]
-            if source not in {"sitl", "bridge", "hidctl"}:
+            if source not in {"sitl", "bridge", "sitlctl"}:
                 self.send_json({"error": "unknown log source"}, 400)
                 return
             try:
@@ -777,8 +777,8 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=7100)
     args = parser.parse_args()
 
-    if not HIDCTL.is_file():
-        print(f"error: hidctl.py not found at {HIDCTL}", file=sys.stderr)
+    if not SITLCTL.is_file():
+        print(f"error: sitlctl.py not found at {SITLCTL}", file=sys.stderr)
         return 1
 
     server = ThreadingHTTPServer((args.host, args.port), Handler)

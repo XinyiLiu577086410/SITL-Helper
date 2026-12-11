@@ -445,7 +445,7 @@ class KeyboardInput:
             raise RuntimeError(
                 "keyboard is not configured (missing: "
                 + ", ".join(missing)
-                + "); run: .\\hidctl.cmd setup keyboard"
+                + "); run: .\\sitlctl.cmd setup keyboard"
             )
 
         self.combos: Dict[str, KeyCombo] = {}

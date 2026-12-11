@@ -1,5 +1,5 @@
 {
-  "_comment": "Template only. Run '.\\hidctl.cmd setup' for a gamepad or '.\\hidctl.cmd setup keyboard' to generate config/hid2msp_inav.json for this machine.",
+  "_comment": "Template only. Run '.\\sitlctl.cmd setup' for a gamepad or '.\\sitlctl.cmd setup keyboard' to generate config/hid2msp_inav.json for this machine.",
   "host": "127.0.0.1",
   "port": 5762,
   "rate_hz": 50,
