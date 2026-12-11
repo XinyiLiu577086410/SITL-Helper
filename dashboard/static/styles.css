@@ -287,3 +287,59 @@ kbd.key {
 }
 .toast.err { border-color: var(--bad); }
 .hidden { display: none !important; }
+
+/* ---------------- profiles card ---------------- */
+#profiles-card input[type="text"] {
+  background: var(--bg-soft); border: 1px solid var(--card-border); color: var(--text);
+  border-radius: 8px; padding: 5px 10px; font-size: 12.5px; width: 220px;
+}
+.profile-ops .btn { margin-right: 6px; }
+.badge-ok { color: var(--ok); font-size: 11.5px; }
+.badge-bad { color: var(--bad, #f87171); font-size: 11.5px; }
+
+/* ---------------- mapping editor overlay ---------------- */
+.overlay {
+  position: fixed; inset: 0; z-index: 100;
+  background: rgba(4, 8, 20, 0.72); backdrop-filter: blur(3px);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: 3vh 2vw; overflow-y: auto;
+}
+.editor {
+  width: min(1060px, 96vw); max-height: 94vh;
+  display: flex; flex-direction: column;
+}
+.editor-body { overflow-y: auto; padding-right: 6px; flex: 1; }
+.editor-body h3 {
+  margin: 18px 0 8px; font-size: 13px; color: var(--text);
+  display: flex; align-items: center; gap: 10px;
+}
+.editor-body h3:first-child { margin-top: 4px; }
+.editor-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  border-top: 1px solid var(--card-border); padding-top: 12px; margin-top: 12px;
+}
+.editor-footer .hint { flex: 1; }
+.editor-btns { display: flex; gap: 8px; }
+.ed-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px 16px; font-size: 12.5px;
+}
+.ed-grid label { display: flex; align-items: center; gap: 8px; color: var(--text-dim); }
+.ed-grid input[type="text"], .ed-grid input[type="number"], .ed-grid select {
+  background: var(--bg-soft); border: 1px solid var(--card-border); color: var(--text);
+  border-radius: 8px; padding: 4px 8px; font-size: 12px; flex: 1; min-width: 60px;
+}
+.ed-grid input[type="checkbox"] { accent-color: var(--ok); }
+.ed-tbl input[type="number"], .ed-tbl input[type="text"], .ed-tbl select {
+  background: var(--bg-soft); border: 1px solid var(--card-border); color: var(--text);
+  border-radius: 6px; padding: 3px 6px; font-size: 11.5px; width: 100%;
+  font-family: var(--mono); box-sizing: border-box;
+}
+.ed-tbl td { padding: 4px 6px; }
+.ed-tbl input[type="checkbox"] { accent-color: var(--ok); }
+.ed-tbl .row-del { white-space: nowrap; }
+.key-capture.capturing {
+  border-color: var(--ok) !important; color: var(--ok) !important;
+  animation: pulse 1s infinite;
+}
+@keyframes pulse { 50% { opacity: 0.5; } }

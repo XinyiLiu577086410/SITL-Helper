@@ -193,7 +193,11 @@
   <!-- ===================== 通道 / 模式 ===================== -->
   <section class="grid-2">
     <div class="card">
-      <div class="card-title"><h2>通道映射 · 遥控器与键盘</h2><span class="hint" id="config-path"></span></div>
+      <div class="card-title">
+        <h2>通道映射 · 遥控器与键盘</h2>
+        <span class="hint" id="config-path"></span>
+        <button class="btn btn-sm" id="edit-mapping">编辑映射</button>
+      </div>
       <table class="tbl" id="channel-table">
         <thead><tr><th>通道</th><th>功能</th><th>遥控器</th><th>键盘</th><th class="pwm-head">实时值</th></tr></thead>
         <tbody></tbody>
@@ -207,6 +211,23 @@
         <tbody></tbody>
       </table>
     </div>
+  </section>
+
+  <!-- ===================== 键位配置方案 ===================== -->
+  <section class="card" id="profiles-card">
+    <div class="card-title">
+      <h2>键位配置方案</h2>
+      <span class="hint" id="profiles-dir"></span>
+    </div>
+    <div class="log-toolbar">
+      <input id="profile-name" type="text" placeholder="新方案名（如：键盘练习）" maxlength="40">
+      <button class="btn btn-sm" id="profile-save-as">当前配置另存为</button>
+      <button class="btn btn-sm" id="profiles-refresh">刷新</button>
+    </div>
+    <table class="tbl" id="profiles-table">
+      <thead><tr><th>方案</th><th>修改时间</th><th>大小</th><th>状态</th><th>操作</th></tr></thead>
+      <tbody></tbody>
+    </table>
   </section>
 
   <!-- ===================== 日志 / 自检 / 备份 ===================== -->
@@ -285,6 +306,83 @@
     </div>
   </section>
 </main>
+
+<!-- ===================== 映射编辑器 ===================== -->
+<div id="editor-overlay" class="overlay hidden">
+  <div class="editor card">
+    <div class="card-title">
+      <h2>编辑键位与通道映射</h2>
+      <span class="hint" id="editor-path"></span>
+    </div>
+    <div class="editor-body">
+      <h3>基本</h3>
+      <div class="ed-grid">
+        <label>SITL 主机 <input id="ed-host" type="text"></label>
+        <label>MSP 端口 <input id="ed-port" type="number" min="1" max="65535"></label>
+        <label>帧率 Hz <input id="ed-rate" type="number" min="10" max="200" step="0.5"></label>
+      </div>
+
+      <h3>遥控器轴映射 <button class="btn btn-sm" data-add="axes">+ 添加</button></h3>
+      <table class="tbl ed-tbl" id="ed-axes">
+        <thead><tr><th>通道</th><th>轴号</th><th>类型</th><th>反向</th><th>trim</th><th>死区</th><th>expo</th><th>档数</th><th>档位 PWM（multi）</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+
+      <h3>遥控器按钮映射 <button class="btn btn-sm" data-add="buttons">+ 添加</button></h3>
+      <table class="tbl ed-tbl" id="ed-buttons">
+        <thead><tr><th>通道</th><th>按钮号</th><th>低 PWM</th><th>高 PWM</th><th>toggle</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+
+      <h3>三段开关（两按钮组合） <button class="btn btn-sm" data-add="buttons3">+ 添加</button></h3>
+      <table class="tbl ed-tbl" id="ed-buttons3">
+        <thead><tr><th>通道</th><th>上按钮</th><th>下按钮</th><th>低</th><th>中</th><th>高</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+
+      <h3>组合通道 <button class="btn btn-sm" data-add="combine">+ 添加</button></h3>
+      <table class="tbl ed-tbl" id="ed-combine">
+        <thead><tr><th>通道</th><th>A 通道</th><th>B 通道</th><th>A 档数</th><th>B 档数</th><th>PWM 值（逗号分隔）</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+
+      <h3>常量通道 <button class="btn btn-sm" data-add="constants">+ 添加</button></h3>
+      <table class="tbl ed-tbl" id="ed-constants">
+        <thead><tr><th>通道</th><th>固定 PWM</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+
+      <h3>键盘键位 <button class="btn btn-sm" data-add="keys">+ 添加</button></h3>
+      <table class="tbl ed-tbl" id="ed-keys">
+        <thead><tr><th>动作</th><th>按键（可点「录」后按下）</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+
+      <h3>键盘全局</h3>
+      <div class="ed-grid">
+        <label><input id="ed-kb-enabled" type="checkbox"> 启用键盘控制</label>
+        <label>输入源
+          <select id="ed-kb-source">
+            <option value="auto">auto（手柄优先）</option>
+            <option value="hid">hid（仅手柄）</option>
+            <option value="keyboard">keyboard（仅键盘）</option>
+          </select>
+        </label>
+        <label>轴速率 PWM/s <input id="ed-kb-axis-rate" type="number" min="50" max="2000"></label>
+        <label>油门速率 PWM/s <input id="ed-kb-throttle-rate" type="number" min="50" max="2000"></label>
+        <label><input id="ed-kb-foreground" type="checkbox"> 仅前台窗口生效</label>
+        <label>前台进程名 <input id="ed-kb-window" type="text" placeholder="X-Plane.exe"></label>
+      </div>
+    </div>
+    <div class="editor-footer">
+      <span class="hint">保存前自动校验（hid2msp.load_config）；bridge 运行中会重启生效，RC 会短暂中断。</span>
+      <span class="editor-btns">
+        <button class="btn" id="editor-cancel">取消</button>
+        <button class="btn btn-primary" id="editor-save">校验并保存</button>
+      </span>
+    </div>
+  </div>
+</div>
 
 <div id="toast" class="toast hidden"></div>
 <script src="app.js"></script>

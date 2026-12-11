@@ -592,6 +592,475 @@ $$("[data-input]").forEach((chip) => {
 $("#doctor-run").addEventListener("click", runDoctor);
 $("#backups-refresh").addEventListener("click", refreshBackups);
 
+/* ==================== profiles (config schemes) ==================== */
+async function refreshProfiles() {
+  try {
+    const data = await api("/api/profiles");
+    $("#profiles-dir").textContent = data.dir ? `目录：${data.dir}` : "";
+    const tbody = $("#profiles-table tbody");
+    tbody.innerHTML = "";
+    if (!data.profiles || !data.profiles.length) {
+      tbody.innerHTML = `<tr><td colspan="5" class="hint">还没有方案，用上面的输入框把当前配置另存一份</td></tr>`;
+      return;
+    }
+    for (const p of data.profiles) {
+      const tr = document.createElement("tr");
+      tr.innerHTML =
+        `<td></td><td class="mono"></td><td class="mono"></td><td></td>` +
+        `<td class="profile-ops">` +
+        `<button class="btn btn-sm" data-op="apply">设为当前</button>` +
+        `<button class="btn btn-sm" data-op="rename">重命名</button>` +
+        `<button class="btn btn-sm btn-danger" data-op="delete">删除</button></td>`;
+      tr.children[0].textContent = p.name;
+      tr.children[1].textContent = p.mtime;
+      tr.children[2].textContent = `${(p.size / 1024).toFixed(1)} KB`;
+      tr.children[3].innerHTML = p.valid
+        ? `<span class="badge-ok">有效</span>`
+        : `<span class="badge-bad" title="">JSON 错误</span>`;
+      if (!p.valid) tr.children[3].firstChild.title = p.error || "";
+      tr.querySelectorAll("button").forEach((btn) => {
+        btn.addEventListener("click", () => onProfileOp(btn.dataset.op, p.name));
+      });
+      tbody.appendChild(tr);
+    }
+  } catch (err) {
+    console.warn(err);
+  }
+}
+
+async function onProfileOp(op, name) {
+  let payload = { op, name };
+  if (op === "apply") {
+    if (!confirm(`把方案「${name}」设为当前配置？\n\n当前配置会先自动备份，bridge 运行中将重启生效（RC 短暂中断）。`)) return;
+  } else if (op === "rename") {
+    const newName = prompt(`重命名方案「${name}」为：`, name);
+    if (!newName || newName.trim() === name) return;
+    payload.new_name = newName.trim();
+  } else if (op === "delete") {
+    if (!confirm(`删除方案「${name}」？此操作不可撤销。`)) return;
+  }
+  const result = await postJson("/api/profiles", payload);
+  if (result) toast(result.output || "", result.rc !== 0);
+  refreshProfiles();
+}
+
+async function postJson(path, payload) {
+  try {
+    return await api(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    toast(`请求失败：${err.message}`, true);
+    return null;
+  }
+}
+
+$("#profile-save-as").addEventListener("click", async () => {
+  const name = $("#profile-name").value.trim();
+  if (!name) { toast("先输入方案名", true); return; }
+  let result = await postJson("/api/profiles", { op: "save_as", name });
+  if (result && result.rc === 3) {
+    if (!confirm(`方案「${name}」已存在，覆盖？`)) return;
+    result = await postJson("/api/profiles", { op: "save_as", name, overwrite: true });
+  }
+  if (result) toast(result.output || "", result.rc !== 0);
+  if (result && result.rc === 0) $("#profile-name").value = "";
+  refreshProfiles();
+});
+$("#profiles-refresh").addEventListener("click", refreshProfiles);
+
+/* ==================== mapping editor ==================== */
+let editorDraft = null;
+const AXIS_KINDS = ["bipolar", "unipolar", "tri", "binary", "multi"];
+const KB_ACTIONS = Object.keys(KEY_ACTION_LABELS);
+
+function num(v, fallback = 0) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function td(el) {
+  const cell = document.createElement("td");
+  cell.appendChild(el);
+  return cell;
+}
+
+function numInput(value, min, max, step = 1) {
+  const i = document.createElement("input");
+  i.type = "number";
+  if (min !== undefined) i.min = min;
+  if (max !== undefined) i.max = max;
+  i.step = step;
+  i.value = value;
+  return i;
+}
+
+function checkInput(value) {
+  const i = document.createElement("input");
+  i.type = "checkbox";
+  i.checked = !!value;
+  return i;
+}
+
+function delButton(onDel) {
+  const b = document.createElement("button");
+  b.className = "btn btn-sm btn-danger row-del";
+  b.textContent = "删";
+  b.addEventListener("click", onDel);
+  return b;
+}
+
+function renderAxes() {
+  const tbody = $("#ed-axes tbody");
+  tbody.innerHTML = "";
+  editorDraft.axes.forEach((item, idx) => {
+    const tr = document.createElement("tr");
+    const kind = document.createElement("select");
+    AXIS_KINDS.forEach((k) => {
+      const o = document.createElement("option");
+      o.value = o.textContent = k;
+      kind.appendChild(o);
+    });
+    kind.value = item.kind || "bipolar";
+    kind.addEventListener("change", () => { item.kind = kind.value; });
+
+    const fields = [
+      ["channel", numInput(item.channel ?? 1, 1, 16)],
+      ["axis", numInput(item.axis ?? 0, 0, 63)],
+      ["trim", numInput(item.trim ?? 1500, 800, 2200)],
+      ["deadband", numInput(item.deadband ?? 0.06, 0, 0.5, 0.01)],
+      ["expo", numInput(item.expo ?? 0, 0, 1, 0.05)],
+      ["levels", numInput(item.levels ?? 6, 2, 12)],
+    ];
+    tr.appendChild(td(fields[0][1]));
+    tr.appendChild(td(fields[1][1]));
+    tr.appendChild(td(kind));
+    const rev = checkInput(item.reverse);
+    rev.addEventListener("change", () => { item.reverse = rev.checked; });
+    tr.appendChild(td(rev));
+    tr.appendChild(td(fields[2][1]));
+    tr.appendChild(td(fields[3][1]));
+    tr.appendChild(td(fields[4][1]));
+    tr.appendChild(td(fields[5][1]));
+    fields.forEach(([key, input]) => {
+      input.addEventListener("input", () => { item[key] = num(input.value, item[key]); });
+    });
+    const values = document.createElement("input");
+    values.type = "text";
+    values.placeholder = "1000,1200,…";
+    values.value = (item.values || []).join(",");
+    values.addEventListener("input", () => {
+      item.values = values.value.split(",").map((s) => num(s.trim(), NaN))
+        .filter((n) => Number.isFinite(n));
+    });
+    tr.appendChild(td(values));
+    tr.appendChild(td(delButton(() => { editorDraft.axes.splice(idx, 1); renderAxes(); })));
+    tbody.appendChild(tr);
+  });
+}
+
+function renderButtons() {
+  const tbody = $("#ed-buttons tbody");
+  tbody.innerHTML = "";
+  editorDraft.buttons.forEach((item, idx) => {
+    const tr = document.createElement("tr");
+    const fields = [
+      ["channel", numInput(item.channel ?? 5, 1, 16)],
+      ["button", numInput(item.button ?? 0, 0, 63)],
+      ["low", numInput(item.low ?? 1000, 800, 2200)],
+      ["high", numInput(item.high ?? 2000, 800, 2200)],
+    ];
+    fields.forEach(([, input]) => tr.appendChild(td(input)));
+    fields.forEach(([key, input]) => {
+      input.addEventListener("input", () => { item[key] = num(input.value, item[key]); });
+    });
+    const toggle = checkInput(item.toggle);
+    toggle.addEventListener("change", () => { item.toggle = toggle.checked; });
+    tr.appendChild(td(toggle));
+    tr.appendChild(td(delButton(() => { editorDraft.buttons.splice(idx, 1); renderButtons(); })));
+    tbody.appendChild(tr);
+  });
+}
+
+function renderButtons3() {
+  const tbody = $("#ed-buttons3 tbody");
+  tbody.innerHTML = "";
+  editorDraft.buttons3.forEach((item, idx) => {
+    const tr = document.createElement("tr");
+    const fields = [
+      ["channel", numInput(item.channel ?? 5, 1, 16)],
+      ["up", numInput(item.up ?? -1, -1, 63)],
+      ["down", numInput(item.down ?? -1, -1, 63)],
+      ["low", numInput(item.low ?? 1000, 800, 2200)],
+      ["mid", numInput(item.mid ?? 1500, 800, 2200)],
+      ["high", numInput(item.high ?? 2000, 800, 2200)],
+    ];
+    fields.forEach(([, input]) => tr.appendChild(td(input)));
+    fields.forEach(([key, input]) => {
+      input.addEventListener("input", () => { item[key] = num(input.value, item[key]); });
+    });
+    tr.appendChild(td(delButton(() => { editorDraft.buttons3.splice(idx, 1); renderButtons3(); })));
+    tbody.appendChild(tr);
+  });
+}
+
+function renderCombine() {
+  const tbody = $("#ed-combine tbody");
+  tbody.innerHTML = "";
+  editorDraft.combine.forEach((item, idx) => {
+    const tr = document.createElement("tr");
+    const fields = [
+      ["channel", numInput(item.channel ?? 8, 1, 16)],
+      ["a", numInput(item.a ?? 5, 1, 16)],
+      ["b", numInput(item.b ?? 6, 1, 16)],
+      ["a_levels", numInput(item.a_levels ?? 3, 2, 6)],
+      ["b_levels", numInput(item.b_levels ?? 2, 2, 6)],
+    ];
+    fields.forEach(([, input]) => tr.appendChild(td(input)));
+    fields.forEach(([key, input]) => {
+      input.addEventListener("input", () => { item[key] = num(input.value, item[key]); });
+    });
+    const values = document.createElement("input");
+    values.type = "text";
+    values.placeholder = "1000,1200,1400,1600,1800,2000";
+    values.value = (item.values || []).join(",");
+    values.addEventListener("input", () => {
+      item.values = values.value.split(",").map((s) => num(s.trim(), NaN))
+        .filter((n) => Number.isFinite(n));
+    });
+    tr.appendChild(td(values));
+    tr.appendChild(td(delButton(() => { editorDraft.combine.splice(idx, 1); renderCombine(); })));
+    tbody.appendChild(tr);
+  });
+}
+
+// constants and keyboard keys are rebuilt from the DOM at save time,
+// because their JSON form is an object keyed by channel / action.
+function renderConstants() {
+  const tbody = $("#ed-constants tbody");
+  tbody.innerHTML = "";
+  Object.entries(editorDraft.constants || {}).forEach(([ch, pwm]) => {
+    addConstantRow(Number(ch), Number(pwm));
+  });
+}
+
+function addConstantRow(ch = 9, pwm = 2000) {
+  const tbody = $("#ed-constants tbody");
+  const tr = document.createElement("tr");
+  tr.appendChild(td(numInput(ch, 1, 16)));
+  tr.appendChild(td(numInput(pwm, 800, 2200)));
+  tr.appendChild(td(delButton(() => tr.remove())));
+  tbody.appendChild(tr);
+}
+
+function renderKeys() {
+  const tbody = $("#ed-keys tbody");
+  tbody.innerHTML = "";
+  Object.entries((editorDraft.keyboard || {}).keys || {}).forEach(([action, key]) => {
+    addKeyRow(action, key);
+  });
+}
+
+function addKeyRow(action = "roll_left", key = "") {
+  const tbody = $("#ed-keys tbody");
+  const tr = document.createElement("tr");
+
+  const actionInput = document.createElement("input");
+  actionInput.type = "text";
+  actionInput.setAttribute("list", "kb-actions");
+  actionInput.value = action;
+  let datalist = $("#kb-actions");
+  if (!datalist) {
+    datalist = document.createElement("datalist");
+    datalist.id = "kb-actions";
+    KB_ACTIONS.forEach((a) => {
+      const o = document.createElement("option");
+      o.value = a;
+      o.textContent = KEY_ACTION_LABELS[a] || a;
+      datalist.appendChild(o);
+    });
+    document.body.appendChild(datalist);
+  }
+
+  const keyInput = document.createElement("input");
+  keyInput.type = "text";
+  keyInput.value = key;
+  keyInput.placeholder = "如 left / ctrl+a / shift";
+
+  const cap = document.createElement("button");
+  cap.className = "btn btn-sm key-capture";
+  cap.textContent = "录";
+  cap.title = "点击后按下要绑定的键（可带 Ctrl/Shift/Alt）";
+  cap.addEventListener("click", () => {
+    cap.classList.add("capturing");
+    cap.textContent = "按键…";
+    const onKey = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      window.removeEventListener("keydown", onKey, true);
+      cap.classList.remove("capturing");
+      cap.textContent = "录";
+      if (e.key === "Escape") return;
+      keyInput.value = eventToCombo(e);
+    };
+    window.addEventListener("keydown", onKey, true);
+  });
+
+  const keyCell = document.createElement("div");
+  keyCell.style.display = "flex";
+  keyCell.style.gap = "6px";
+  keyCell.appendChild(keyInput);
+  keyCell.appendChild(cap);
+
+  tr.appendChild(td(actionInput));
+  tr.appendChild(td(keyCell));
+  tr.appendChild(td(delButton(() => tr.remove())));
+  tbody.appendChild(tr);
+}
+
+const JSKEY_MAP = {
+  ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down",
+  PageUp: "page_up", PageDown: "page_down", Home: "home", End: "end",
+  Delete: "delete", Insert: "insert", Backspace: "backspace", Tab: "tab",
+  Enter: "enter", " ": "space", CapsLock: "caps_lock",
+  Control: "ctrl", Shift: "shift", Alt: "alt", Meta: "win",
+};
+
+function eventToCombo(e) {
+  const parts = [];
+  if (e.ctrlKey) parts.push("ctrl");
+  if (e.shiftKey) parts.push("shift");
+  if (e.altKey) parts.push("alt");
+  if (e.metaKey) parts.push("win");
+  let key = JSKEY_MAP[e.key] || e.key.toLowerCase();
+  if (["ctrl", "shift", "alt", "win"].includes(key)) {
+    return parts.length ? parts.join("+") : key;
+  }
+  parts.push(key);
+  return parts.join("+");
+}
+
+function renderKbGlobals() {
+  const kb = editorDraft.keyboard || {};
+  $("#ed-kb-enabled").checked = kb.enabled !== false;
+  $("#ed-kb-source").value = kb.source || "auto";
+  $("#ed-kb-axis-rate").value = kb.axis_rate ?? 600;
+  $("#ed-kb-throttle-rate").value = kb.throttle_rate ?? 600;
+  $("#ed-kb-foreground").checked = !!kb.foreground_only;
+  $("#ed-kb-window").value = kb.window_process || "";
+}
+
+async function openEditor() {
+  try {
+    const raw = await api("/api/config/raw");
+    if (!raw.exists) { toast("配置文件不存在，先运行 hidctl setup", true); return; }
+    editorDraft = JSON.parse(raw.text);
+    $("#editor-path").textContent = raw.path || "";
+  } catch (err) {
+    toast(`读取配置失败：${err.message}`, true);
+    return;
+  }
+  editorDraft.axes = editorDraft.axes || [];
+  editorDraft.buttons = editorDraft.buttons || [];
+  editorDraft.buttons3 = editorDraft.buttons3 || [];
+  editorDraft.combine = editorDraft.combine || [];
+  editorDraft.constants = editorDraft.constants || {};
+  editorDraft.keyboard = editorDraft.keyboard || {};
+
+  $("#ed-host").value = editorDraft.host || "127.0.0.1";
+  $("#ed-port").value = editorDraft.port || 5762;
+  $("#ed-rate").value = editorDraft.rate_hz || 50;
+
+  renderAxes();
+  renderButtons();
+  renderButtons3();
+  renderCombine();
+  renderConstants();
+  renderKeys();
+  renderKbGlobals();
+  $("#editor-overlay").classList.remove("hidden");
+}
+
+function collectEditorDraft() {
+  editorDraft.host = $("#ed-host").value.trim() || "127.0.0.1";
+  editorDraft.port = num($("#ed-port").value, 5762);
+  editorDraft.rate_hz = num($("#ed-rate").value, 50);
+
+  const constants = {};
+  $$("#ed-constants tbody tr").forEach((tr) => {
+    const inputs = tr.querySelectorAll("input");
+    const ch = num(inputs[0].value, NaN);
+    const pwm = num(inputs[1].value, NaN);
+    if (Number.isFinite(ch) && Number.isFinite(pwm)) constants[String(ch)] = pwm;
+  });
+  editorDraft.constants = constants;
+
+  const keys = {};
+  $$("#ed-keys tbody tr").forEach((tr) => {
+    const action = tr.querySelector("input").value.trim();
+    const key = tr.querySelectorAll("input")[1].value.trim();
+    if (action && key) keys[action] = key;
+  });
+  editorDraft.keyboard.enabled = $("#ed-kb-enabled").checked;
+  editorDraft.keyboard.source = $("#ed-kb-source").value;
+  editorDraft.keyboard.axis_rate = num($("#ed-kb-axis-rate").value, 600);
+  editorDraft.keyboard.throttle_rate = num($("#ed-kb-throttle-rate").value, 600);
+  editorDraft.keyboard.foreground_only = $("#ed-kb-foreground").checked;
+  const win = $("#ed-kb-window").value.trim();
+  if (win) editorDraft.keyboard.window_process = win;
+  else delete editorDraft.keyboard.window_process;
+  editorDraft.keyboard.keys = keys;
+  return editorDraft;
+}
+
+$("#edit-mapping").addEventListener("click", openEditor);
+$("#editor-cancel").addEventListener("click", () => {
+  $("#editor-overlay").classList.add("hidden");
+  editorDraft = null;
+});
+$("#editor-save").addEventListener("click", async () => {
+  const draft = collectEditorDraft();
+  const text = JSON.stringify(draft, null, 2);
+  const btn = $("#editor-save");
+  btn.disabled = true;
+  toast("校验并保存中…", false, true);
+  const result = await postJson("/api/config", { op: "save", text });
+  btn.disabled = false;
+  if (!result) return;
+  toast(result.output || "", result.rc !== 0, result.rc !== 0);
+  if (result.rc === 0) {
+    $("#editor-overlay").classList.add("hidden");
+    editorDraft = null;
+    loadConfig();
+    refreshStatus();
+  }
+});
+
+$$("#editor-overlay [data-add]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const what = btn.dataset.add;
+    if (what === "axes") {
+      editorDraft.axes.push({ axis: 0, channel: 5, kind: "bipolar", reverse: false, trim: 1500, deadband: 0.06, expo: 0, threshold: 0, levels: 6, values: [] });
+      renderAxes();
+    } else if (what === "buttons") {
+      editorDraft.buttons.push({ button: 0, channel: 5, low: 1000, high: 2000, toggle: false });
+      renderButtons();
+    } else if (what === "buttons3") {
+      editorDraft.buttons3.push({ channel: 5, up: -1, down: -1, low: 1000, mid: 1500, high: 2000 });
+      renderButtons3();
+    } else if (what === "combine") {
+      editorDraft.combine.push({ channel: 8, a: 5, b: 6, a_levels: 3, b_levels: 2, values: [1000, 1200, 1400, 1600, 1800, 2000] });
+      renderCombine();
+    } else if (what === "constants") {
+      addConstantRow();
+    } else if (what === "keys") {
+      addKeyRow();
+    }
+  });
+});
+
 /* ---------------- live channel values ---------------- */
 // Poll the state file published by hid2msp.py (--state-file) and update the
 // "实时值" column in the unified channel table. No UART involved.
@@ -636,6 +1105,7 @@ refreshStatus();
 loadConfig();
 refreshLogs();
 refreshChannels();
+refreshProfiles();
 setInterval(refreshStatus, 2500);
 setInterval(refreshChannels, 500);
 setInterval(() => {

@@ -24,3 +24,7 @@ __pycache__/
 
 # Editor settings
 /.vscode/
+
+# User HID mapping profiles and auto config backups (local data)
+/config/profiles/
+/config/runtime/hid2msp-backups/
