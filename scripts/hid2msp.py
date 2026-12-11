@@ -277,8 +277,18 @@ class Gamepad:
     def __init__(self) -> None:
         import pygame  # lazy import so --test works without pygame
         pygame.init()
-        pygame.joystick.init()
-        if pygame.joystick.get_count() == 0:
+        # A gamepad connected moments ago can need a second joystick
+        # subsystem init before SDL lists it.
+        found = False
+        for _ in range(2):
+            pygame.joystick.init()
+            pygame.event.pump()
+            pygame.event.get()
+            if pygame.joystick.get_count() > 0:
+                found = True
+                break
+            pygame.joystick.quit()
+        if not found:
             raise RuntimeError("No joystick/gamepad detected by SDL2")
         self.pygame = pygame
         self.joy = pygame.joystick.Joystick(0)
@@ -411,14 +421,74 @@ def synthetic_channels(t: float) -> List[int]:
 # ---------------------------------------------------------------------------
 # Main loop
 # ---------------------------------------------------------------------------
+SHM_NAME = "SITLHelperBridgeState"
+SHM_VERSION = 2
+SHM_SIZE = 256
+SHM_SOURCE_IDS = {None: 0, "joystick": 1, "keyboard": 2}
+SHM_MODE_IDS = {None: 255, "auto": 0, "hid": 1, "keyboard": 2}
+
+
 class StateWriter:
-    """Atomically publish the current RC state for external observers
-    (e.g. the dashboard), without touching any SITL socket."""
+    """Publish the current RC state for external observers (the dashboard).
+
+    Every call lands in a named shared-memory segment (seqlock-guarded,
+    microsecond cost, no I/O); the JSON file is only a throttled fallback
+    for older readers and debugging.
+    """
 
     def __init__(self, path: Path, interval: float = 0.2) -> None:
         self.path = path
         self.interval = interval
         self._last = 0.0
+        self._seq = 0
+        self._shm = None
+        try:
+            import mmap
+
+            self._shm = mmap.mmap(-1, SHM_SIZE, tagname=SHM_NAME)
+            self._shm[0:8] = b"HIDC" + struct.pack("<I", SHM_VERSION)
+        except OSError:
+            self._shm = None
+
+    def _write_shm(
+        self,
+        channels: Optional[Sequence[int]],
+        source: Optional[str],
+        device: Optional[str],
+        sending: bool,
+        rate_hz: float,
+        input_mode: Optional[str],
+        raw: Optional[Tuple[Sequence[float], Sequence[int]]] = None,
+    ) -> None:
+        # seqlock: odd sequence while writing, even when the record is whole.
+        self._seq += 1
+        self._shm[8:16] = struct.pack("<Q", self._seq)
+        chans = [int(v) for v in channels] if channels is not None else [0] * 16
+        dev = (device or "").encode("utf-8", "replace")[:63]
+        if raw is not None:
+            axes_raw = list(raw[0])[:8]
+            buttons_raw = [1 if b else 0 for b in list(raw[1])[:16]]
+        else:
+            axes_raw, buttons_raw = [], []
+        axes_raw += [0.0] * (8 - len(axes_raw))
+        buttons_raw += [0] * (16 - len(buttons_raw))
+        axes_i16 = [int(max(-1.0, min(1.0, float(v))) * 32767) for v in axes_raw]
+        self._shm[16:160] = struct.pack(
+            "<dBBBBf16H64s8h16B",
+            time.time(),
+            1 if sending else 0,
+            SHM_SOURCE_IDS.get(source, 0),
+            SHM_MODE_IDS.get(input_mode, 255),
+            0,
+            float(rate_hz),
+            *chans,
+            dev,
+            *axes_i16,
+            *buttons_raw,
+        )
+        self._seq += 1
+        self._shm[160:168] = struct.pack("<Q", self._seq)
+        self._shm[8:16] = struct.pack("<Q", self._seq)  # rest state: seq1 == seq2 (even)
 
     def update(
         self,
@@ -429,7 +499,13 @@ class StateWriter:
         rate_hz: float,
         input_mode: Optional[str] = None,
         force: bool = False,
+        raw: Optional[Tuple[Sequence[float], Sequence[int]]] = None,
     ) -> None:
+        if self._shm is not None:
+            try:
+                self._write_shm(channels, source, device, sending, rate_hz, input_mode, raw)
+            except OSError:
+                self._shm = None
         now = time.monotonic()
         if not force and now - self._last < self.interval:
             return
@@ -446,7 +522,14 @@ class StateWriter:
         try:
             tmp = self.path.with_name(self.path.name + ".tmp")
             tmp.write_text(json.dumps(payload), encoding="utf-8")
-            os.replace(tmp, self.path)
+            # Readers (dashboard polling) can hold the destination open;
+            # os.replace then fails with PermissionError, so retry briefly.
+            for _ in range(4):
+                try:
+                    os.replace(tmp, self.path)
+                    break
+                except PermissionError:
+                    time.sleep(0.003)
         except OSError:
             pass
 
@@ -540,7 +623,8 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool,
     writer = StateWriter(Path(state_file)) if state_file else None
 
     def publish(channels: Optional[Sequence[int]], sending: bool,
-                force: bool = False) -> None:
+                force: bool = False,
+                raw: Optional[Tuple[Sequence[float], Sequence[int]]] = None) -> None:
         if writer is None:
             return
         active_source = (
@@ -550,7 +634,7 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool,
         )
         device = gamepad.name if gamepad is not None else None
         writer.update(channels, active_source, device, sending, cfg.rate_hz,
-                      input_mode=mode, force=force)
+                      input_mode=mode, force=force, raw=raw)
 
     def try_gamepad() -> Optional[Gamepad]:
         try:
@@ -688,7 +772,8 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool,
                 continue
 
             last_channels = channels
-            publish(channels, True)
+            publish(channels, True,
+                    raw=(axes, buttons) if gamepad is not None else None)
             if not link.send_raw_rc(channels):
                 print(f"send failed: {link.last_error}; reconnecting...", file=sys.stderr)
                 time.sleep(0.5)

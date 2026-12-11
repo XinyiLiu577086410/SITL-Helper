@@ -795,7 +795,6 @@ def start_bridge(wait: bool = True, input_source: str | None = None) -> int:
         str(HID_CONFIG),
         "--port",
         "5762",
-        "-v",
         "--state-file",
         str(RUN / "channels.json"),
         "--command-file",
@@ -1732,13 +1731,11 @@ def cmd_config_load(file: str | None, port: int, save: bool) -> int:
 # ---------------------------------------------------------------------------
 # HID setup wizard
 # ---------------------------------------------------------------------------
-SETUP_BASELINE_SECONDS = 0.6
-SETUP_STICK_SECONDS = 2.0
-SETUP_KNOB_SECONDS = 1.2
-SETUP_BUTTON_SECONDS = 0.8
-SETUP_WAIT_SECONDS = 8.0
-SETUP_HOLD_SECONDS = 0.8
-SETUP_MIN_DELTA = 0.35
+SETUP_WAIT_SECONDS = 10.0
+SETUP_HOLD_SECONDS = 1.0
+SETUP_MODE_HOLD_SECONDS = 3.0
+SETUP_AXIS_THRESHOLD = 0.7
+SETUP_KNOB_THRESHOLD = 0.8
 
 
 def _ask(message: str) -> None:
@@ -1748,64 +1745,43 @@ def _ask(message: str) -> None:
         raise KeyboardInterrupt
 
 
-def _measure(pad, seconds: float) -> tuple[list[float], list[bool]]:
-    """Average axes and any-pressed buttons over a sampling window."""
-    sums = [0.0] * pad.num_axes
-    pressed = [False] * pad.num_buttons
-    count = 0
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        axes, buttons = pad.poll()
-        for index, value in enumerate(axes):
-            sums[index] += value
-        for index, value in enumerate(buttons):
-            pressed[index] = pressed[index] or bool(value)
-        count += 1
-        time.sleep(0.02)
-    means = [value / max(1, count) for value in sums]
-    return means, pressed
-
-
-def _wait_axis_change(
-    pad, base: list[float], timeout: float, threshold: float = 0.5
+def _detect_axis_hold(
+    pad,
+    timeout: float,
+    threshold: float = SETUP_AXIS_THRESHOLD,
+    hold_seconds: float = SETUP_HOLD_SECONDS,
+    exclude_axes: frozenset[int] = frozenset(),
 ) -> tuple[int, float] | None:
-    """Wait until any axis deviates from base; return (axis, delta)."""
-    end = time.monotonic() + timeout
-    best_axis, best_abs = 0, 0.0
+    """Wait for an axis to pass ``threshold`` and hold there; return (axis, delta).
+
+    The same axis must keep the same sign for ``hold_seconds`` so a stick
+    swept through on the way to another one is not misdetected.
+    """
+    baseline, _ = pad.poll()
+    deadline = time.monotonic() + timeout
+    candidate_axis: int | None = None
+    candidate_sign = 0
+    hold_start: float | None = None
     next_report = time.monotonic() + 1.0
-    while time.monotonic() < end:
+    while time.monotonic() < deadline:
+        now = time.monotonic()
         axes, _ = pad.poll()
-        deltas = [axes[index] - base[index] for index in range(len(base))]
-        axis = max(range(len(deltas)), key=lambda index: abs(deltas[index]))
-        if abs(deltas[axis]) > best_abs:
-            best_abs = abs(deltas[axis])
-            best_axis = axis
-        if abs(deltas[axis]) >= threshold:
-            print()
-            return axis, deltas[axis]
-        if time.monotonic() >= next_report:
-            print(".", end="", flush=True)
-            next_report += 1.0
-        time.sleep(0.02)
-    print()
-    print(f"  largest change: axis {best_axis} {best_abs:+.2f} (need {threshold:+.2f})")
-    return None
-
-
-def _wait_button_change(
-    pad, base: list[bool], timeout: float
-) -> list[int] | None:
-    """Wait until any button changes state; return the changed indexes."""
-    end = time.monotonic() + timeout
-    next_report = time.monotonic() + 1.0
-    while time.monotonic() < end:
-        _, buttons = pad.poll()
-        changed = [
-            index for index in range(len(base)) if bool(buttons[index]) != base[index]
-        ]
-        if changed:
-            print()
-            return changed
+        if len(axes) == len(baseline):
+            deltas = [axes[i] - baseline[i] for i in range(len(axes))]
+            candidates = [i for i in range(len(deltas)) if i not in exclude_axes]
+            if candidates:
+                axis = max(candidates, key=lambda i: abs(deltas[i]))
+                delta = deltas[axis]
+                sign = 1 if delta > 0 else -1
+                if abs(delta) >= threshold:
+                    if axis != candidate_axis or sign != candidate_sign:
+                        candidate_axis, candidate_sign, hold_start = axis, sign, now
+                    elif hold_start is not None and now - hold_start >= hold_seconds:
+                        print()
+                        return axis, delta
+                else:
+                    candidate_axis = None
+                    hold_start = None
         if time.monotonic() >= next_report:
             print(".", end="", flush=True)
             next_report += 1.0
@@ -1814,60 +1790,134 @@ def _wait_button_change(
     return None
 
 
-def _detect_stick(pad, label: str, direction: str) -> tuple[int, float] | None:
+def _sample_direction(pad, control: str, direction: str, throttle: bool = False) -> tuple[int, float] | None:
+    """Capture one direction of one control; up to 3 attempts."""
     for attempt in range(3):
-        _ask(f"\n{label}: center the stick, then press Enter")
-        base, _ = _measure(pad, SETUP_BASELINE_SECONDS)
-        print(
-            f"now move {label} {direction} to maximum and hold it "
-            f"(waiting up to {SETUP_WAIT_SECONDS:.0f}s)"
+        if throttle:
+            text = f"{control}：把油门推到「{direction}」位置，保持约 1 秒再松开"
+        else:
+            text = f"{control}：把摇杆向「{direction}」打到最大，保持约 1 秒再松开"
+        if attempt:
+            text += "（上一次没有检测到，请重试）"
+        print(text)
+        found = _detect_axis_hold(pad, SETUP_WAIT_SECONDS)
+        if found is None:
+            print(f"  没有检测到有效移动，第 {attempt + 1}/3 次失败")
+            continue
+        axis, delta = found
+        sign = "正" if delta > 0 else "负"
+        print(f"  -> 已检测到：axis {axis}，{sign}方向（变化 {delta:+.2f}）")
+        _ask("  按 Enter 确认并继续")
+        return axis, delta
+    return None
+
+
+def _capture_pair(
+    pad,
+    label: str,
+    first: str,
+    second: str,
+    throttle: bool,
+    used_axes: dict[int, str],
+) -> tuple[int, bool] | None:
+    """Capture both directions of one stick; return (axis, reverse).
+
+    Both directions must land on the same axis with opposite signs, and the
+    axis must not already belong to another control.
+    """
+    for attempt in range(3):
+        if attempt:
+            print(f"{label}：上一次采集无效，两个方向重新各做一次")
+        first_result = _sample_direction(pad, label, first, throttle)
+        if first_result is None:
+            return None
+        second_result = _sample_direction(pad, label, second, throttle)
+        if second_result is None:
+            return None
+        axis1, delta1 = first_result
+        axis2, delta2 = second_result
+        if axis1 != axis2:
+            print(f"  {label}：两个方向检测到了不同轴（axis {axis1} / axis {axis2}），重试")
+            continue
+        if delta1 * delta2 >= 0:
+            print(f"  {label}：两个方向没有形成正/负反向，重试")
+            continue
+        if axis1 in used_axes:
+            print(
+                f"  {label}：axis {axis1} 已经被「{used_axes[axis1]}」使用；"
+                "请松开所有摇杆，只动这一项，重试"
+            )
+            continue
+        used_axes[axis1] = label
+        # The first direction is the low-PWM end (左/上仰/最低).
+        reverse = delta1 > 0
+        return axis1, reverse
+    return None
+
+
+def _detect_knob(pad, used_axes: dict[int, str]) -> tuple[int, bool] | None:
+    """Mode knob: lowest detent, then sweep to the top and hold 3 s."""
+    for attempt in range(3):
+        suffix = "（上一次没有检测到，请重新做一次）" if attempt else ""
+        _ask(f"\n模式旋钮 mode：把旋钮转到最低档（第 1 档），然后按 Enter{suffix}")
+        print(f"现在把旋钮转到最高档（第 6 档），保持约 {SETUP_MODE_HOLD_SECONDS:.0f} 秒")
+        found = _detect_axis_hold(
+            pad,
+            SETUP_WAIT_SECONDS,
+            threshold=SETUP_KNOB_THRESHOLD,
+            hold_seconds=SETUP_MODE_HOLD_SECONDS,
+            exclude_axes=frozenset(used_axes),
         )
-        found = _wait_axis_change(pad, base, SETUP_WAIT_SECONDS)
         if found is None:
-            print(f"  no axis moved, attempt {attempt + 1}/3 failed")
+            print(f"  没有检测到从最低档到最高档的移动，第 {attempt + 1}/3 次失败")
             continue
-        axis, _ = found
-        held, _ = _measure(pad, SETUP_HOLD_SECONDS)
-        delta = held[axis] - base[axis]
-        if abs(delta) >= SETUP_MIN_DELTA:
-            return axis, delta
-        print(f"  movement too small (axis {axis}: {delta:+.2f}), attempt {attempt + 1}/3 failed")
+        axis, delta = found
+        if axis in used_axes:
+            print(
+                f"  axis {axis} 已经是「{used_axes[axis]}」的轴；"
+                "模式档位需要一个独立的旋钮轴，请换一个旋钮再试"
+            )
+            continue
+        print(f"  -> 已检测到：axis {axis}（变化 {delta:+.2f}）")
+        _ask("  按 Enter 确认并继续")
+        used_axes[axis] = "模式旋钮 mode"
+        return axis, delta < 0
     return None
 
 
-def _detect_knob(pad) -> tuple[int, bool] | None:
+def _detect_switch(
+    pad, label: str, low_label: str = "LOW/关", high_label: str = "HIGH/开"
+) -> tuple[int, bool] | None:
+    """Two-position switch: baseline at low, then one button changes to high."""
     for attempt in range(3):
-        _ask("\nMode knob: turn it to the lowest position, then press Enter")
-        low, _ = _measure(pad, SETUP_KNOB_SECONDS)
-        print(f"now turn the mode knob to the highest position (waiting up to {SETUP_WAIT_SECONDS:.0f}s)")
-        found = _wait_axis_change(pad, low, SETUP_WAIT_SECONDS)
-        if found is None:
-            print(f"  no axis moved, attempt {attempt + 1}/3 failed")
-            continue
-        axis, _ = found
-        high, _ = _measure(pad, SETUP_HOLD_SECONDS)
-        delta = high[axis] - low[axis]
-        if abs(delta) >= SETUP_MIN_DELTA:
-            return axis, delta < 0
-        print(f"  movement too small (axis {axis}: {delta:+.2f}), attempt {attempt + 1}/3 failed")
-    return None
-
-
-def _detect_switch(pad, label: str) -> tuple[int, bool] | None:
-    for attempt in range(3):
-        _ask(f"\n{label}: set the switch LOW, then press Enter")
-        _, low = _measure(pad, SETUP_BUTTON_SECONDS)
-        print(f"now flip {label} to HIGH (waiting up to {SETUP_WAIT_SECONDS:.0f}s)")
-        changed = _wait_button_change(pad, low, SETUP_WAIT_SECONDS)
-        if changed is None:
-            print(f"  no button changed, attempt {attempt + 1}/3 failed")
-            continue
-        if len(changed) > 1:
-            print(f"  several buttons changed at once {changed}; move one switch only")
-            continue
-        button = changed[0]
-        _, high = _measure(pad, SETUP_HOLD_SECONDS)
-        return button, not high[button]
+        _ask(f"\n{label}：把开关拨到「{low_label}」位置，然后按 Enter")
+        _, low = pad.poll()
+        print(f"现在把开关拨到「{high_label}」位置（等待最多 {SETUP_WAIT_SECONDS:.0f} 秒）")
+        deadline = time.monotonic() + SETUP_WAIT_SECONDS
+        next_report = time.monotonic() + 1.0
+        detected: tuple[int, bool] | None = None
+        while time.monotonic() < deadline:
+            _, high = pad.poll()
+            changed = [
+                index
+                for index, pressed in enumerate(high)
+                if index < len(low) and bool(pressed) != bool(low[index])
+            ]
+            if len(changed) == 1:
+                button = changed[0]
+                print(f"\n  -> 已检测到：button {button}，「{high_label}」状态={bool(high[button])}")
+                detected = (button, not bool(high[button]))
+                break
+            if len(changed) > 1:
+                print(f"\n  多个按钮同时变化 {changed}；只拨动一个开关", end="")
+            if time.monotonic() >= next_report:
+                print(".", end="", flush=True)
+                next_report += 1.0
+            time.sleep(0.02)
+        if detected is not None:
+            _ask("  按 Enter 确认并继续")
+            return detected
+        print(f"\n  没有检测到开关变化，第 {attempt + 1}/3 次失败")
     return None
 
 
@@ -1898,6 +1948,71 @@ def _read_hid_data() -> dict:
     return json.loads(HID_CONFIG.read_text(encoding="utf-8"))
 
 
+def build_joystick_config(
+    data: dict,
+    device_name: str,
+    detected: list[tuple[int, int, str, bool]],
+    knob: tuple[int, bool],
+    swc: tuple[int, bool],
+    swb: tuple[int, bool],
+) -> dict:
+    """Merge wizard-detected joystick mappings into an existing config dict.
+
+    ``detected`` holds (channel, axis, kind, reverse) for CH1-4; ``knob`` is
+    (axis, reverse) for the 6-position mode knob; ``swc``/``swb`` are
+    (button, inverted) for NAV WP and ARM.
+    """
+    axis_of = {channel: axis for channel, axis, _kind, _reverse in detected}
+    axes = []
+    for channel, axis, kind, reverse in sorted(detected):
+        axes.append(
+            {
+                "axis": axis,
+                "channel": channel,
+                "kind": kind,
+                "trim": 1000 if kind == "unipolar" else 1500,
+                "reverse": reverse,
+                "deadband": 0.03,
+                "expo": 0.0,
+            }
+        )
+    axes.append(
+        {
+            "axis": knob[0],
+            "channel": 8,
+            "kind": "multi",
+            "levels": 6,
+            "values": [1000, 1200, 1400, 1600, 1800, 2000],
+            "reverse": knob[1],
+        }
+    )
+    buttons = []
+    for channel, (button, invert) in ((5, swb), (6, swc)):
+        buttons.append(
+            {
+                "button": button,
+                "channel": channel,
+                "low": 2000 if invert else 1000,
+                "high": 1000 if invert else 2000,
+                "toggle": False,
+            }
+        )
+    data["axes"] = axes
+    data["buttons"] = buttons
+    data["constants"] = {}
+    data["notes"] = f"Calibrated with sitlctl setup joystick on Windows: {device_name}."
+    data["channel_map"] = {
+        "1": f"Roll (axis{axis_of[1]})",
+        "2": f"Pitch (axis{axis_of[2]})",
+        "3": f"Throttle (axis{axis_of[3]})",
+        "4": f"Yaw (axis{axis_of[4]})",
+        "5": f"SWB ARM (button{swb[0]})",
+        "6": f"SWC NAV WP (button{swc[0]})",
+        "8": f"6-position mode (axis{knob[0]})",
+    }
+    return data
+
+
 def cmd_setup(no_write: bool = False, restart: bool = False) -> int:
     try:
         import hid2msp
@@ -1912,131 +2027,71 @@ def cmd_setup(no_write: bool = False, restart: bool = False) -> int:
         err("install pygame and connect a HID controller, or use keyboard mode")
         return 1
 
-    print("=== HID channel setup ===")
-    print(f"device: {pad.name}  axes={pad.num_axes} buttons={pad.num_buttons}")
-    print("For each step: get ready, press Enter, then move the control.")
-    print("The wizard waits up to %.0f s for the movement and reports what it sees." % SETUP_WAIT_SECONDS)
-    print("Ctrl-C cancels without writing anything.\n")
+    print("=== 手柄通道设置向导 ===")
+    print(f"设备：{pad.name}  轴数={pad.num_axes} 按钮数={pad.num_buttons}")
+    print("每一步：按提示把控制器打到位并保持，检测到后按 Enter 确认。")
+    print("Ctrl-C 取消，不会写入任何内容。\n")
 
+    # (label, channel, kind, first direction, second direction, is throttle)
+    # The first direction is always the low-PWM end; pitch-up is low on CH2,
+    # which is what makes INAV command nose-up.
     sticks = [
-        ("CH1 Roll", "roll (aileron)", "right", False),
-        ("CH2 Pitch", "pitch", "up (pull)", True),
-        ("CH3 Throttle", "throttle", "up to maximum", False),
-        ("CH4 Yaw", "yaw (rudder)", "right", False),
+        ("横滚 Roll", 1, "bipolar", "左", "右", False),
+        ("俯仰 Pitch", 2, "bipolar", "上仰", "下俯", False),
+        ("偏航 Yaw", 4, "bipolar", "左", "右", False),
+        ("油门 Throttle", 3, "bipolar", "最低", "最高", True),
     ]
 
-    detected: list[tuple[int, bool]] = []
+    detected: list[tuple[int, int, str, bool]] = []  # (channel, axis, kind, reverse)
+    used_axes: dict[int, str] = {}
     try:
-        for label, name, direction, invert in sticks:
-            result = _detect_stick(pad, f"{label} {name}", direction)
+        _ask("开始前：把所有摇杆回中，然后按 Enter")
+        for label, channel, kind, first, second, throttle in sticks:
+            result = _capture_pair(pad, label, first, second, throttle, used_axes)
             if result is None:
-                err(f"{label}: detection failed, aborting")
+                err(f"{label}：连续 3 次采集失败，中止")
                 return 1
-            axis, delta = result
-            # Pulling the pitch stick back ("up") must lower CH2, which is
-            # what makes INAV command nose-up.  Hence the extra inversion.
-            inverted = (delta < 0) != invert
-            detected.append((axis, inverted))
-            print(f"  -> axis {axis}, {'reversed' if inverted else 'normal'}")
+            axis, reverse = result
+            detected.append((channel, axis, kind, reverse))
+            print(f"  => {label}：axis {axis}，{'反向' if reverse else '正向'}")
 
-        knob = _detect_knob(pad)
+        knob = _detect_knob(pad, used_axes)
         if knob is None:
-            err("mode knob: detection failed, aborting")
+            err("模式旋钮：连续 3 次检测失败，中止")
             return 1
-        print(f"  -> axis {knob[0]}, {'reversed' if knob[1] else 'normal'}")
+        print(f"  => 模式旋钮：axis {knob[0]}，{'反向' if knob[1] else '正向'}")
 
-        swc = _detect_switch(pad, "SWC (NAV WP)")
+        swc = _detect_switch(pad, "CH6 NAV WP")
         if swc is None:
-            err("SWC: detection failed, aborting")
+            err("CH6 NAV WP：连续 3 次检测失败，中止")
             return 1
-        print(f"  -> button {swc[0]}")
 
-        swb = _detect_switch(pad, "SWB (ARM)")
-        if swb is None:
-            err("SWB: detection failed, aborting")
+        for _attempt in range(3):
+            swb = _detect_switch(pad, "CH5 解锁 ARM", low_label="上锁/未解锁", high_label="解锁")
+            if swb is None:
+                err("CH5 ARM：连续 3 次检测失败，中止")
+                return 1
+            if swb[0] == swc[0]:
+                print(f"  CH6 NAV WP 和 ARM 都检测到 button {swb[0]}；请给 ARM 换一个开关")
+                continue
+            break
+        else:
+            err("CH5 ARM：连续 3 次与 CH6 NAV WP 使用同一个按钮，中止")
             return 1
-        print(f"  -> button {swb[0]}")
     except KeyboardInterrupt:
-        print("\ncancelled, nothing written")
+        print("\n已取消，未写入任何内容")
         return 130
 
-    axes = []
-    for channel, (label, _name, _direction, _invert), (axis, inverted) in zip(
-        range(1, 5), sticks, detected
-    ):
-        axes.append(
-            {
-                "axis": axis,
-                "channel": channel,
-                "kind": "bipolar",
-                "trim": 1500,
-                "reverse": inverted,
-                "deadband": 0.03,
-                "expo": 0.0,
-            }
-        )
+    axis_of = {channel: axis for channel, axis, _kind, _reverse in detected}
+    data = build_joystick_config(_read_hid_data(), pad.name, detected, knob, swc, swb)
 
-    axes.append(
-        {
-            "axis": knob[0],
-            "channel": 8,
-            "kind": "multi",
-            "levels": 6,
-            "values": [1000, 1200, 1400, 1600, 1800, 2000],
-            "reverse": knob[1],
-        }
-    )
-    axes.append(
-        {
-            "axis": knob[0],
-            "channel": 5,
-            "kind": "tri",
-            "threshold": 0.0,
-            "reverse": knob[1],
-        }
-    )
-
-    buttons = []
-    for channel, (button, invert), name in ((6, swc, "SWC"), (7, swb, "SWB")):
-        buttons.append(
-            {
-                "button": button,
-                "channel": channel,
-                "low": 2000 if invert else 1000,
-                "high": 1000 if invert else 2000,
-                "toggle": False,
-            }
-        )
-
-    data = _read_hid_data()
-    data["axes"] = axes
-    data["buttons"] = buttons
-    data["constants"] = {"9": 2000}
-    data["notes"] = f"Calibrated with sitlctl setup joystick on Windows: {pad.name}."
-    data["channel_map"] = {
-        "1": f"Roll (axis{detected[0][0]})",
-        "2": f"Pitch (axis{detected[1][0]})",
-        "3": f"Throttle (axis{detected[2][0]})",
-        "4": f"Yaw (axis{detected[3][0]})",
-        "5": f"Knob zone (axis{knob[0]})",
-        "6": f"SWC NAV WP (button{swc[0]})",
-        "7": f"SWB ARM (button{swb[0]})",
-        "8": f"6-position mode (axis{knob[0]})",
-        "9": "NAV LAUNCH constant 2000",
-    }
-
-    print("\n=== result ===")
-    print(f"device: {pad.name}  axes={pad.num_axes} buttons={pad.num_buttons}")
-    print(f"{'channel':8} {'axis/button':12} direction")
-    for channel, (label, _name, _direction, _invert), (axis, inverted) in zip(
-        range(1, 5), sticks, detected
-    ):
-        print(f"CH{channel:<6} axis {axis:<7} {'reversed' if inverted else 'normal'}")
-    print(f"CH8     axis {knob[0]:<7} 6 positions, {'reversed' if knob[1] else 'normal'}")
-    print(f"CH5     axis {knob[0]:<7} 3-zone indicator")
-    print(f"CH6     button {swc[0]}")
-    print(f"CH7     button {swb[0]}")
-    print("CH9     constant 2000")
+    print("\n=== 结果 ===")
+    print(f"设备：{pad.name}  轴数={pad.num_axes} 按钮数={pad.num_buttons}")
+    for channel, axis, kind, reverse in sorted(detected):
+        print(f"CH{channel}     axis {axis}  {kind}，{'反向' if reverse else '正向'}")
+    print(f"CH8     axis {knob[0]}  6 档模式，{'反向' if knob[1] else '正向'}")
+    print(f"CH6     button {swc[0]}  NAV WP")
+    print(f"CH5     button {swb[0]}  ARM")
 
     if no_write:
         print("\n--no-write: config\\hid2msp_inav.json not modified")
@@ -2085,6 +2140,7 @@ KEYBOARD_SETUP_STEPS = [
     ("throttle_up", "Throttle up"),
     ("throttle_down", "Throttle down"),
     ("arm", "Arm / disarm"),
+    ("nav_wp", "NAV WP toggle"),
     ("mode_1", "Mode 1 ANGLE"),
     ("mode_2", "Mode 2 HORIZON"),
     ("mode_3", "Mode 3 MANUAL"),

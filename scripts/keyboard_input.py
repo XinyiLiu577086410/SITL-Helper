@@ -174,6 +174,7 @@ KEYBOARD_ACTIONS: Tuple[str, ...] = (
     "throttle_up",
     "throttle_down",
     "arm",
+    "nav_wp",
     "mode_1",
     "mode_2",
     "mode_3",
@@ -457,14 +458,14 @@ class KeyboardInput:
 
         self.channels = [PWM_MID] * CHANNEL_COUNT
         self.channels[2] = PWM_MIN  # throttle
+        self.channels[4] = PWM_MIN  # CH5 disarmed
         self.channels[5] = PWM_MIN  # CH6 NAV WP off
-        self.channels[6] = PWM_MIN  # CH7 disarmed
         self.channels[7] = MODE_VALUES[0]  # CH8 ANGLE
-        self.channels[8] = PWM_MAX  # CH9 NAV LAUNCH
 
         self.axes = [PWM_MID, PWM_MID, PWM_MID, PWM_MID]
         self.throttle = float(PWM_MIN)
         self.armed = False
+        self.wp = False
         self.mode = 0
         self.previous: Dict[str, bool] = {name: False for name in self.combos}
         self.last = time.monotonic()
@@ -496,11 +497,11 @@ class KeyboardInput:
     def _build_channels(self) -> List[int]:
         for index in range(4):
             self.channels[index] = int(round(self.axes[index]))
-        self.channels[4] = PWM_MID
-        self.channels[5] = PWM_MIN
-        self.channels[6] = PWM_MAX if self.armed else PWM_MIN
+        self.channels[4] = PWM_MAX if self.armed else PWM_MIN
+        self.channels[5] = PWM_MAX if self.wp else PWM_MIN
+        self.channels[6] = PWM_MID  # CH7 unused
         self.channels[7] = MODE_VALUES[self.mode]
-        self.channels[8] = PWM_MAX
+        self.channels[8] = PWM_MID  # CH9 unused
         return list(self.channels)
 
     def poll(self) -> List[int]:
@@ -545,6 +546,10 @@ class KeyboardInput:
             name = f"mode_{index}"
             if states.get(name) and not self.previous.get(name):
                 self.mode = index - 1
+
+        # NAV WP toggles on press edge.
+        if states.get("nav_wp") and not self.previous.get("nav_wp"):
+            self.wp = not self.wp
 
         roll_target = PWM_MID
         if states.get("roll_left") and not states.get("roll_right"):
@@ -595,9 +600,11 @@ class KeyboardInput:
         self.throttle = float(channels[2])
         self.axes[2] = self.throttle
         self.axes[3] = float(channels[3])
-        self.armed = channels[6] >= PWM_MID
+        self.armed = channels[4] >= PWM_MID
+        self.wp = channels[5] >= PWM_MID
         self.mode = min(range(len(MODE_VALUES)), key=lambda i: abs(MODE_VALUES[i] - channels[7]))
-        self.previous = {name: False for name in self.combos}
+        # A key held during the switch must not fire a spurious press edge.
+        self.previous = {action: combo.is_down() for action, combo in self.combos.items()}
 
     def close(self) -> None:
         return
