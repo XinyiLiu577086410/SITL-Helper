@@ -22,6 +22,8 @@
 | `scripts/keyboard_input.py` | Win32 全局键盘捕获，组合键、前台窗口限制 |
 | `scripts/logpump.py` | 进程托管泵：时间戳日志、退出码、pidfile（内部组件） |
 | `dashboard/server.py` + `static/` | 看板。API 全部以 `/api/` 开头；无框架无依赖 |
+| `dashboard/wizard.py` | 看板内设置向导（手柄状态机读共享内存原始轴，不在看板进程开 SDL；键盘捕获用 Win32） |
+| `dashboard/bridge_shm.py` | 共享内存读取端（server/wizard 共用），v1/v2 布局兼容 |
 | `config/hid2msp_inav.json` | 唯一生效的键位/通道映射（用户数据，未跟踪） |
 | `config/profiles/` | 键位方案库（看板管理，已 gitignore） |
 | `config/runtime/` | eeprom `plane.bin` + 各类自动备份（勿动） |
@@ -33,7 +35,7 @@
 ```cmd
 sitlctl.cmd start|stop|restart [sitl|bridge|all]   REM 组件管理
 sitlctl.cmd status [--json]                        REM 状态（看板后端就吃这个）
-sitlctl.cmd setup joystick|keyboard                REM 映射向导
+sitlctl.cmd setup joystick|keyboard                REM 映射向导（看板「设置向导」按钮是同一套逻辑的 UI 版）
 sitlctl.cmd dashboard [--port 7100]                REM 看板（也可 python dashboard/server.py）
 sitlctl.cmd doctor | config check | invert N --restart
 ```
@@ -45,8 +47,8 @@ sitlctl.cmd doctor | config check | invert N --restart
 1. **永不向 SITL 的 TCP 端口（5760-5763）发起探测性连接**。Cygwin 版 SITL 向已断开的 socket 写入会吃 SIGPIPE 直接死（上游 master 至今未修）。端口状态一律 `netstat -ano` 解析；等端口就绪只能用这种方式轮询。
 2. **退出码解读**（`logs/sitl.log`，Cygwin 编码 `信号<<8`）：`0x800`=SIGFPE（除零，2026-11 后未再现）、`0xD00`=SIGPIPE（2026-12-10 修掉探测后未再现）、`1`=正常停止/手动终止，**不是崩溃**。
 3. **所有子进程必须带 `CREATE_NO_WINDOW`**（hidctl/logpump/server 已全部落实）。服务器后台运行时没有控制台，漏一个用户桌面就会弹 shell 窗口。
-4. **桥与看板之间只走文件，不走 socket**：状态 `run/channels.json`（桥写，5Hz 原子替换），命令 `run/input-mode.json`（看板写，桥 0.5s 轮询热切换输入源）。改映射配置才需要重启桥。
-5. **配置保存三重校验**：JSON 语法 → 语义白名单（轴 kind、multi values、15 个必需键盘动作）→ 子进程真实 `hid2msp.load_config`。保存前自动备份到 `config/runtime/hid2msp-backups/`。
+4. **桥→看板快路径是命名共享内存**（`SITLHelperBridgeState`，seqlock，桥每帧写）；`run/channels.json` 降为 5Hz 兜底/调试。命令 `run/input-mode.json`（看板写，桥 0.5s 轮询热切换输入源）。改映射配置才需要重启桥。桥和看板之间不走 socket（桥是飞行关键单线程进程，不引入网络面）。
+5. **配置保存三重校验**：JSON 语法 → 语义白名单（轴 kind、multi values、16 个必需键盘动作，含 nav_wp）→ 子进程真实 `hid2msp.load_config`。保存前自动备份到 `config/runtime/hid2msp-backups/`。
 6. **`config/INAV_SITL_MINIMAL_NODEFAULTS.txt` 是用户手动维护的**（Configurator diff all 同步），不要替他提交；他可能长期保持未提交状态。
 7. **`https%3a%2f%2f...` 目录是 Cygwin 安装缓存残留**，不是项目文件（已 gitignore），不要提交、也不要当源码读。
 8. **7100 端口双绑定**：Kimi 预览托管可能自己也起 `server.py`（`SO_REUSEADDR` 允许多个 LISTENING），页面行为怪异时先 `netstat -ano | findstr :7100` 查有几个监听 pid、各是什么时候的代码。
