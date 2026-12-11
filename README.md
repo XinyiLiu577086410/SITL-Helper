@@ -6,8 +6,9 @@
 ## 设计
 
 ```text
-手柄/键盘 → hid2msp.py(50Hz MSP_SET_RAW_RC, TCP 5762) → INAV SITL(UART1-4 = TCP 5760-5763)
-→ X-Plane HITL 插件(5761, 传感器↔控制↔OSD) → X-Plane 物理/画面
+手柄/键盘 ──> hid2msp.py(50Hz MSP_SET_RAW_RC) ──> INAV SITL(TCP 5762)
+X-Plane 物理/画面 <──> HITL 插件 <──> INAV SITL(TCP 5761：传感器上行，舵面/OSD 下行)
+Configurator <──> INAV SITL(TCP 5760：MSP 配置/CLI)
 ```
 
 ![系统架构](docs/architecture.png)
@@ -21,10 +22,6 @@
 | 5762 | UART3 | `scripts/hid2msp.py`（本项目的桥） | MSP 接收机（RC 通道） |
 | 5763 | UART4 | MSP DisplayPort | OSD 画布 |
 
-桥与看板之间走**命名共享内存**（`SITLHelperBridgeState`，桥每帧写、看板零 I/O 读，
-seqlock 防撕裂），`run/channels.json` 只作 5 Hz 兜底；输入源切换走
-`run/input-mode.json` 命令文件，桥 0.5 s 轮询热切换，**改映射才需要重启桥**。
-
 ### 运行时序
 
 50 Hz 一帧：读输入 → 合成 16 通道 → `MSP_SET_RAW_RC`；X-Plane 按帧率回传传感器，
@@ -35,10 +32,6 @@ seqlock 防撕裂），`run/channels.json` 只作 5 Hz 兜底；输入源切换�
 ### 启动时序
 
 ![启动时序](docs/startup.png)
-
-> 关键经验：Cygwin 版 SITL 向已断开的 socket 写入会吃 SIGPIPE 直接死，
-> 所以本项目**永不探测性连接 5760-5763**，端口状态一律解析 `netstat`。
-> 更多血泪史见 [AGENTS.md](AGENTS.md)。
 
 ## 安装
 
@@ -65,6 +58,23 @@ sitlctl.cmd stop all
 
 看板提供：架构实时状态、通道/摇杆实时值、输入源热切换（自动/手柄/键盘）、
 映射编辑器、设置向导、配置方案管理、日志、自检、EEPROM 备份。
+
+### 看板界面
+
+架构图随 TCP 连接实时点亮；SITL / 桥 / X-Plane / 插件 / eeprom 状态卡，
+输入源一键热切换，手柄/键盘设备灯（绿 = 在线，红 = 缺失）：
+
+![看板：架构与状态](docs/dashboard-main.png)
+
+双摇杆实时视图（Mode 2，点随杆动）、通道映射与实时值、
+当前飞行模式高亮（ANGLE 行与「模式1」胶囊）：
+
+![看板：通道与模式](docs/dashboard-channels.png)
+
+映射设置向导（也可 `sitlctl.cmd setup joystick|keyboard`）：
+手柄轴/开关分步采集、键盘逐键绑定，步骤可点击重做，写完自动校验并备份：
+
+![看板：设置向导](docs/dashboard-wizard.png)
 
 然后：X-Plane 载入飞机（HITL 插件自动连 5761）→ Configurator 连 5760 →
 手柄 ARM（CH5 高位）→ 起飞。
