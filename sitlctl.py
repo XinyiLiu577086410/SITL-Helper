@@ -617,6 +617,10 @@ def spawn(component: str, cmd: list[str]) -> int | None:
         *cmd,
     ]
     try:
+        # Force UTF-8 in the child: logpump decodes stdout as UTF-8, and a
+        # cp936 default would mojibake any non-ASCII (e.g. extra-key names).
+        env = dict(os.environ)
+        env["PYTHONUTF8"] = "1"
         pump = subprocess.Popen(
             pump_cmd,
             cwd=str(ROOT),
@@ -625,6 +629,7 @@ def spawn(component: str, cmd: list[str]) -> int | None:
             stderr=subprocess.DEVNULL,
             creationflags=DETACHED_PROCESS,
             close_fds=True,
+            env=env,
         )
     except OSError as exc:
         append_log_line(component, f"spawn failed: {exc}")
@@ -2805,6 +2810,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Encoding hygiene: on a console (cp936) keep the locale but never let an
+    # unencodable character crash a command; on a pipe (dashboard captures
+    # stdout as UTF-8) emit UTF-8 so Chinese survives the round trip.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if stream.isatty():
+                stream.reconfigure(errors="replace")
+            else:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     args = build_parser().parse_args(argv)
     command = args.command
     audit("run " + " ".join(sys.argv))
