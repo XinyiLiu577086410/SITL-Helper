@@ -49,6 +49,18 @@ sitlctl.cmd setup keyboard     REM 只用键盘：逐个动作绑键（支持组
 
 ## 使用
 
+### 每次飞行（非技术向，3 步）
+
+1. 插好手柄，运行 `sitlctl.cmd dashboard`（可做成桌面快捷方式），
+   浏览器打开 http://127.0.0.1:7100 ，在卡片上点 SITL「启动」和手柄桥「启动」，
+   两张卡变绿即正常。
+2. 启动 X-Plane 并载入飞机；看板架构图上 5761 连线亮起 = 仿真链路接通。
+3. 拨 ARM 开关（CH5 高位），推油门起飞。
+
+结束时退出 X-Plane，看板上点「停止」。哪里不对先点看板的「自检」。
+
+### 命令行
+
 ```cmd
 sitlctl.cmd start all        REM 启动 SITL + 桥
 sitlctl.cmd status           REM 组件状态
@@ -81,17 +93,18 @@ sitlctl.cmd stop all
 
 ## 通道布局
 
-与 `config/INAV_SITL_MINIMAL_NODEFAULTS.txt` 的 aux 表一一对应：
+固定契约只有 6 个通道，其余一律空闲，需要时用向导「附加映射」自行命名绑定：
 
 | 通道 | 功能 | 来源 |
 |---|---|---|
 | CH1-4 | Roll / Pitch / Throttle / Yaw | 手柄摇杆或键盘方向键 |
 | CH5 | **ARM 解锁**（高位） | 手柄开关 / `ctrl+a` |
-| CH6 | NAV WP（高位开） | 手柄开关 / `7` |
-| CH8 | 六段飞行模式 | 旋钮 / 键盘 `1`-`6` |
+| CH8 | 六段飞行模式 | 旋钮或三档×两档混控 / 键盘 `1`-`6` |
 
-CH8 六档：1000 ANGLE · 1200 HORIZON · 1400 MANUAL · 1600 NAV CRUISE ·
-1800 NAV POSHOLD · 2000 NAV RTH。自动起飞由 `feature FW_LAUNCH` 提供，不占通道。
+CH8 各档的含义只由 INAV 的 aux 表决定，面板不预设模式名。当前
+`config/INAV_SITL_MINIMAL_NODEFAULTS.txt` 的分配：1000 ANGLE · 1200 MANUAL ·
+1400 NAV WP · 1600 NAV CRUISE · 1800 NAV POSHOLD · 2000 NAV RTH。
+自动起飞由 `feature FW_LAUNCH` 提供，不占通道。
 
 ## 目录
 
