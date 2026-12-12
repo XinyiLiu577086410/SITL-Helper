@@ -293,12 +293,20 @@ kbd.key {
 /* ---------- toast ---------- */
 .toast {
   position: fixed; right: 24px; bottom: 24px; max-width: 480px; max-height: 240px;
-  overflow: auto; padding: 14px 18px; border-radius: 14px; z-index: 50;
+  overflow: auto; padding: 14px 18px; padding-top: 34px; border-radius: 14px; z-index: 50;
   background: #101a3d; border: 1px solid var(--accent);
   font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
 }
 .toast.err { border-color: var(--bad); }
+.toast-copy {
+  position: absolute; top: 8px; right: 10px;
+  padding: 2px 9px; border-radius: 7px; border: 1px solid var(--card-border);
+  background: var(--bg-soft); color: var(--text-dim);
+  font-size: 11px; font-family: inherit; cursor: pointer;
+}
+.toast-copy:hover { color: var(--text); border-color: var(--accent); }
+.toast-copy.copied { color: var(--ok); border-color: rgba(52, 211, 153, 0.5); }
 .hidden { display: none !important; }
 
 /* ---------------- profiles pane ---------------- */

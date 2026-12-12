@@ -40,12 +40,33 @@ const ACTION_TO_CHANNEL = {
 let toastTimer = null;
 function toast(text, isErr = false, sticky = false) {
   const el = $("#toast");
-  el.textContent = text;
+  $("#toast-text").textContent = text;
+  const copy = $("#toast-copy");
+  copy.classList.remove("copied");
+  copy.textContent = "⧉ 复制";
   el.classList.toggle("err", isErr);
   el.classList.remove("hidden");
   clearTimeout(toastTimer);
-  if (!sticky) toastTimer = setTimeout(() => el.classList.add("hidden"), 6000);
+  // errors stay up longer so the copy button is actually reachable
+  if (!sticky) toastTimer = setTimeout(() => el.classList.add("hidden"), isErr ? 20000 : 6000);
 }
+
+$("#toast-copy").addEventListener("click", async () => {
+  const btn = $("#toast-copy");
+  try {
+    await navigator.clipboard.writeText($("#toast-text").textContent);
+    btn.textContent = "✓ 已复制";
+    btn.classList.add("copied");
+  } catch {
+    // clipboard API needs a secure context; fall back to selection
+    const range = document.createRange();
+    range.selectNodeContents($("#toast-text"));
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    btn.textContent = "已全选";
+  }
+});
 
 /* ---------------- API ---------------- */
 async function api(path, options) {
