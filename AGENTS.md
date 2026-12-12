@@ -38,6 +38,7 @@ sitlctl.cmd status [--json]                        REM 状态（看板后端就�
 sitlctl.cmd setup joystick|keyboard                REM 映射向导（看板「设置向导」按钮是同一套逻辑的 UI 版）
 sitlctl.cmd dashboard [--port 7100]                REM 看板（也可 python dashboard/server.py）
 sitlctl.cmd doctor | config check | invert N --restart
+sitlctl.cmd kill-strays                              REM 杀掉未托管的 inav_SITL.exe/桥残留（看板黄色横幅同款）
 ```
 
 看板开发预览：`cd dashboard && npm run dev`（`npm run dev` = `python server.py`）。

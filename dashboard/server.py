@@ -400,6 +400,14 @@ def api_action(action: str, component: str) -> dict:
     return {"rc": rc, "output": out.strip()}
 
 
+def api_strays_op(op: str) -> dict:
+    if op != "kill":
+        return {"rc": 2, "output": "op must be kill"}
+    rc, out = run_sitlctl("kill-strays", timeout=30)
+    STATUS.invalidate()
+    return {"rc": rc, "output": out.strip()}
+
+
 def api_invert(channel: int) -> dict:
     """Toggle reverse on one RC channel and restart the bridge."""
     if not 1 <= channel <= 16:
@@ -757,7 +765,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/")
-        if route not in {"/api/action", "/api/invert", "/api/config", "/api/backup", "/api/restore", "/api/input", "/api/profiles", "/api/wizard"}:
+        if route not in {"/api/action", "/api/invert", "/api/config", "/api/backup", "/api/restore", "/api/input", "/api/profiles", "/api/wizard", "/api/strays"}:
             self.send_error(404, "not found")
             return
         try:
@@ -774,6 +782,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"error": "unknown action/component"}, 400)
                 return
             self.send_json(api_action(action, component))
+            return
+        if route == "/api/strays":
+            self.send_json(api_strays_op(str(payload.get("op", ""))))
             return
         if route == "/api/invert":
             try:

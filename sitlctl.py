@@ -701,6 +701,31 @@ def stop_component(component: str) -> int:
     return 0
 
 
+def cmd_kill_strays() -> int:
+    """Kill inav_SITL.exe / bridge processes that run\\*.pid does not track.
+
+    A stray holds the 5760-5763 listeners, so start refuses to run until it
+    is gone.  Only processes matched by untracked_sitl/untracked_bridge are
+    touched; the managed components are never targeted here.
+    """
+    killed: list[str] = []
+    sitl_running, sitl_pid = component_running("sitl")
+    for pid in untracked_sitl(sitl_pid if sitl_running else None):
+        _taskkill(pid)
+        killed.append(f"inav_SITL.exe pid {pid}")
+    bridge_running, bridge_pid = component_running("bridge")
+    for pid in untracked_bridge(bridge_pid if bridge_running else None):
+        _taskkill(pid)
+        killed.append(f"bridge pid {pid}")
+    if not killed:
+        print("no stray processes")
+        return 0
+    audit("kill-strays: " + ", ".join(killed))
+    for item in killed:
+        print(f"killed  {item}")
+    return 0
+
+
 def start_sitl(wait: bool = True) -> int:
     ensure_dirs()
     running, _ = component_running("sitl")
@@ -2689,6 +2714,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     capture.add_argument("--seconds", type=float, default=180.0, help="capture duration (default 180)")
 
+    sub.add_parser(
+        "kill-strays",
+        help="kill inav_SITL.exe / bridge processes not managed by this sitlctl",
+    )
+
     unlock = sub.add_parser("unlock", help="remove a stale run\\sitlctl.lock")
     unlock.add_argument("--force", action="store_true", help="remove even if the owner process is still alive")
 
@@ -2714,6 +2744,7 @@ def main(argv: list[str] | None = None) -> int:
         "reset",
         "setup",
         "invert",
+        "kill-strays",
     } or (command == "config" and getattr(args, "config_command", None) == "load")
     if mutating and not acquire_lock():
         return 1
@@ -2765,6 +2796,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_invert(args.channel, args.restart)
         if command == "capture":
             return cmd_capture(args.seconds)
+        if command == "kill-strays":
+            return cmd_kill_strays()
         if command == "unlock":
             return cmd_unlock(args.force)
         if command == "version":

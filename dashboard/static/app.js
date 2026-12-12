@@ -104,6 +104,21 @@ function renderStatus(s) {
     pill.className = "pill pill-off";
   }
 
+  // stray processes: block startup, offer one-click cleanup
+  const stray = s.stray || {};
+  const straySitl = stray.sitl || [];
+  const strayBridge = stray.bridge || [];
+  const banner = $("#stray-banner");
+  if (straySitl.length || strayBridge.length) {
+    const parts = straySitl.map((x) => `inav_SITL.exe (pid ${x.pid})`)
+      .concat(strayBridge.map((x) => `桥进程 ${x.name || "?"} (pid ${x.pid})`));
+    $("#stray-text").textContent =
+      `检测到未托管的残留进程：${parts.join("、")} — 占用 5760-5763 端口，启动会被拒绝`;
+    banner.classList.remove("hidden");
+  } else {
+    banner.classList.add("hidden");
+  }
+
   // diagram nodes
   setNode("node-sitl", sitl.running ? "on" : "off");
   setNode("node-bridge", bridge.running ? (bridge.connected ? "on" : "warn") : "off");
@@ -515,6 +530,25 @@ async function refreshBackups() {
 /* ---------------- wiring ---------------- */
 $$("[data-action]").forEach((btn) => {
   btn.addEventListener("click", () => runAction(btn.dataset.action, btn.dataset.component, btn));
+});
+
+$("#stray-kill").addEventListener("click", async (ev) => {
+  const btn = ev.currentTarget;
+  if (!confirm("结束所有未托管的 inav_SITL.exe / 桥残留进程？\n（不影响 sitlctl 正在管理的组件）")) return;
+  btn.disabled = true;
+  try {
+    const result = await api("/api/strays", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ op: "kill" }),
+    });
+    toast(`清理残留进程 ${result.rc === 0 ? "完成" : `失败 (rc=${result.rc})`}\n${result.output || ""}`, result.rc !== 0);
+  } catch (err) {
+    toast(`清理残留进程出错：${err.message}`, true);
+  } finally {
+    btn.disabled = false;
+    setTimeout(refreshStatus, 1200);
+  }
 });
 
 $$(".tab").forEach((tab) => {
