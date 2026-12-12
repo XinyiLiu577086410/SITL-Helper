@@ -1383,12 +1383,9 @@ function buildModeViz(ch8) {
       seg.textContent = `模式 ${i + 1}`;
       track.appendChild(seg);
     }
-    const dot = document.createElement("i");
-    dot.className = "viz-dot";
-    track.appendChild(dot);
     el.appendChild(track);
     box.appendChild(el);
-    box._viz = { kind: "knob", levels, dot, segs: Array.from(track.querySelectorAll(".viz-seg")) };
+    box._viz = { kind: "knob", levels, segs: Array.from(track.querySelectorAll(".viz-seg")) };
   } else if (ch8.kind === "mix") {
     const a = ch8.a_levels || 3;
     const b = ch8.b_levels || 2;
@@ -1438,16 +1435,13 @@ function updateModeViz(data) {
       v = rawAxes[ch8.axis];
       if (ch8.reverse) v = -v;
     }
-    let frac, idx;
+    let idx;
     if (v !== null) {
-      frac = Math.max(0, Math.min(1, (v + 1) / 2));
+      const frac = Math.max(0, Math.min(1, (v + 1) / 2));
       idx = Math.min(viz.levels - 1, Math.floor(frac * viz.levels));
     } else {
       idx = live ? pwmToModeIdx(data.channels, ch8.values) : null;
-      frac = idx === null ? null : (idx + 0.5) / viz.levels;
     }
-    viz.dot.style.opacity = frac === null ? "0" : "1";
-    if (frac !== null) viz.dot.style.left = (frac * 100).toFixed(2) + "%";
     viz.segs.forEach((s, i) => s.classList.toggle("active", i === idx));
   } else {
     let aLevel = null, bLevel = null;
