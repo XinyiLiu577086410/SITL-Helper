@@ -433,6 +433,16 @@ kbd.key {
   color: var(--text-dim); white-space: pre-wrap; line-height: 1.8;
 }
 .wizard-capture { color: var(--accent); }
+.wizard-extras { margin-top: 12px; }
+.wizard-extras-form {
+  display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap;
+}
+.wizard-extras-form input, .wizard-extras-form select {
+  background: var(--bg-deep); border: 1px solid var(--line); border-radius: 8px;
+  color: var(--text); padding: 6px 10px; font-size: 13px;
+}
+.wizard-extras-form #we-name { width: 140px; }
+.wizard-extras-form #we-channel { width: 70px; }
 #wizard-keys td:nth-child(2) { font-family: var(--mono); }
 
 #hid-source.clamped { cursor: pointer; }

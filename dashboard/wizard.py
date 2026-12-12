@@ -70,16 +70,19 @@ JOY_STEP_TITLES = {
     "knob": "模式旋钮",
     "swa": "三档开关 SWA",
     "mixsw": "混控两档开关",
-    "swc": "CH6 NAV WP 开关",
     "swb": "CH5 解锁 ARM 开关",
+    "extras": "附加映射（可选）",
     "done": "完成",
 }
 
 # Steps whose result feeds used_axes (axis-conflict checks).
 _AXIS_RESULT_LABELS = {"knob": "模式旋钮", "swa": "三档开关 SWA"}
 # Button-detect steps and their display labels (collision checks).
-_BUTTON_STEP_LABELS = {"mixsw": "混控两档开关", "swc": "NAV WP", "swb": "ARM"}
-PREPARE_STEPS = ("knob", "swa", "mixsw", "swc", "swb")
+_BUTTON_STEP_LABELS = {"mixsw": "混控两档开关", "swb": "ARM"}
+PREPARE_STEPS = ("knob", "swa", "mixsw", "swb")
+
+# Channels the joystick wizard always owns; extras must avoid these.
+_WIZARD_OWNED_CHANNELS = (1, 2, 3, 4, 5, 8)
 
 KEY_ACTION_LABELS = {
     "roll_left": "横滚 左", "roll_right": "横滚 右",
@@ -161,9 +164,9 @@ class JoystickWizard:
         for spec_id, label, *_rest in STICK_SPECS:
             self.steps.append(spec_id)
         if self.ch8_mode == "mix":
-            self.steps += ["swa", "mixsw", "swc", "swb", "done"]
+            self.steps += ["swa", "mixsw", "swb", "extras", "done"]
         else:
-            self.steps += ["knob", "swc", "swb", "done"]
+            self.steps += ["knob", "swb", "extras", "done"]
         self.step_index = 0
         self.phase = "prepare"  # prepare | detect | release | done | failed
         self.direction = 0  # 0 = first, 1 = second (stick steps)
@@ -187,19 +190,66 @@ class JoystickWizard:
         self._swa_mid_start: float | None = None
         self._swa_mid_until = 0.0
         self.telemetry = {"axis": None, "delta": 0.0, "buttons": [], "axes": []}
+        # Custom named bindings managed on the final "extras" step.  Each
+        # entry: {kind: "key"|"button", name, channel, key?|button?, inverted?}.
+        # Pre-existing entries from the config file are loaded so a wizard
+        # re-run edits them instead of silently dropping them.
+        self.extras: list[dict] = []
+        self.extras_capturing: dict | None = None
+        self.extra_error = ""
+        self._load_existing_extras()
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
+    def _load_existing_extras(self) -> None:
+        try:
+            data = json.loads(sitlctl.HID_CONFIG.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        for item in data.get("extras", []) or []:
+            try:
+                self.extras.append({
+                    "kind": "key",
+                    "name": str(item["name"]),
+                    "channel": int(item["channel"]),
+                    "key": str(item["key"]),
+                })
+            except (KeyError, TypeError, ValueError):
+                continue
+        owned = set(_WIZARD_OWNED_CHANNELS) | {e["channel"] for e in self.extras}
+        for item in data.get("buttons", []) or []:
+            try:
+                channel = int(item["channel"])
+                button = int(item["button"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not str(item.get("name", "")).strip() or channel in owned:
+                continue
+            self.extras.append({
+                "kind": "button",
+                "name": str(item["name"]),
+                "channel": channel,
+                "button": button,
+                "inverted": int(item.get("low", 1000)) > int(item.get("high", 2000)),
+            })
+
     # ------------------------------------------------------------- ops
-    def op(self, action: str, target: str | None = None) -> tuple[bool, str]:
+    def op(self, action: str, target: str | None = None,
+           payload: dict | None = None) -> tuple[bool, str]:
         if not self.ok:
             return False, self.error
+        payload = payload or {}
         with self.lock:
             if action == "cancel":
                 self.stop_event.set()
                 return True, ""
             if action == "ready" and self.phase == "prepare":
                 self._enter_detect_locked()
+                return True, ""
+            if action == "ready" and self.phase == "extras":
+                if self.extras_capturing is not None:
+                    return False, "正在采集，请完成或等待超时"
+                self._advance_locked()
                 return True, ""
             if action == "restart":
                 self._goto_locked(0)
@@ -216,19 +266,116 @@ class JoystickWizard:
                 return True, ""
             if (
                 action == "skip"
-                and (
-                    self.steps[self.step_index] == "swc"
-                    or (self.ch8_mode == "mix" and self.steps[self.step_index] == "swb")
-                )
+                and self.ch8_mode == "mix"
+                and self.steps[self.step_index] == "swb"
                 and self.phase in ("prepare", "detect")
             ):
                 self.results[self.steps[self.step_index]] = None
                 self._advance_locked()
                 return True, ""
+            if action == "extra_capture" and self.phase == "extras":
+                return self._extra_capture_locked(payload)
+            if action == "extra_remove" and self.phase == "extras":
+                try:
+                    index = int(payload.get("index"))
+                    del self.extras[index]
+                except (TypeError, ValueError, IndexError):
+                    return False, "无效条目"
+                self.extra_error = ""
+                return True, ""
         return False, "当前状态不接受该操作"
+
+    def _extra_capture_locked(self, payload: dict) -> tuple[bool, str]:
+        def _fail(msg: str) -> tuple[bool, str]:
+            self.extra_error = msg
+            return False, msg
+
+        if self.extras_capturing is not None:
+            return _fail("正在采集中")
+        name = str(payload.get("name", "")).strip()
+        if not name:
+            return _fail("先填写名称")
+        if any(e["name"] == name for e in self.extras):
+            return _fail(f"名称「{name}」已存在")
+        try:
+            channel = int(payload.get("channel"))
+        except (TypeError, ValueError):
+            return _fail("通道必须是数字")
+        owned = set(_WIZARD_OWNED_CHANNELS) | {e["channel"] for e in self.extras}
+        if not 1 <= channel <= 16 or channel in owned:
+            free = [c for c in range(6, 17) if c not in owned]
+            hint = f"，空闲：{', '.join(map(str, free))}" if free else ""
+            return _fail(
+                f"通道 {channel} 不可用（{', '.join(map(str, sorted(owned)))} 已占用{hint}）"
+            )
+        kind = str(payload.get("kind", "key"))
+        if kind == "key":
+            token = object()
+            self.extras_capturing = {
+                "kind": "key", "name": name, "channel": channel, "token": token,
+            }
+            self.extra_error = ""
+            threading.Thread(
+                target=self._capture_key_thread, args=(token,), daemon=True
+            ).start()
+            return True, ""
+        if kind == "button":
+            self.extras_capturing = {
+                "kind": "button", "name": name, "channel": channel,
+                "baseline": [bool(b) for b in self._buttons],
+                "deadline": time.monotonic() + 30.0,
+            }
+            self.extra_error = ""
+            return True, ""
+        return False, "未知类型"
+
+    def _capture_key_thread(self, token) -> None:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            captured = capture_combo(30.0)
+        with self.lock:
+            cap = self.extras_capturing
+            if not cap or cap.get("token") is not token:
+                return  # superseded or cancelled while capturing
+            self.extras_capturing = None
+            if captured is None:
+                self.extra_error = "超时，没有捕获到按键"
+                return
+            try:
+                canonical = normalize_combo(captured)
+                resolve_combo(canonical)
+            except ValueError as exc:
+                self.extra_error = str(exc)
+                return
+            conflict = next(
+                (e["name"] for e in self.extras
+                 if e["kind"] == "key" and _canonical_or_none(e["key"]) == canonical),
+                None,
+            )
+            if conflict is None:
+                try:
+                    data = json.loads(sitlctl.HID_CONFIG.read_text(encoding="utf-8"))
+                    keys = ((data.get("keyboard") or {}).get("keys") or {})
+                except (OSError, ValueError):
+                    keys = {}
+                conflict = next(
+                    (KEY_ACTION_LABELS.get(a, a) for a, k in keys.items()
+                     if _canonical_or_none(str(k)) == canonical),
+                    None,
+                )
+            if conflict is not None:
+                self.extra_error = f"按键 {canonical!r} 已被「{conflict}」占用"
+                return
+            self.extras.append({
+                "kind": "key", "name": cap["name"],
+                "channel": cap["channel"], "key": canonical,
+            })
+            self.extra_error = ""
 
     def _goto_locked(self, index: int) -> None:
         """Jump to a step, discarding its result and everything after it."""
+        self.extras_capturing = None
+        self.extra_error = ""
         for sid in self.steps[index:]:
             self.results.pop(sid, None)
         self.used_axes = {}
@@ -250,6 +397,8 @@ class JoystickWizard:
             self.phase = "prepare"
             self.message = "把所有摇杆回中，然后点击「准备好了」"
             self.detector = None
+        elif step == "extras":
+            self._enter_extras_locked()
         elif step in PREPARE_STEPS:
             self._enter_prepare_locked()
         else:
@@ -284,7 +433,7 @@ class JoystickWizard:
     def _enter_prepare_locked(self) -> None:
         step = self.steps[self.step_index]
         self.phase = "prepare"
-        skippable = step == "swc" or (self.ch8_mode == "mix" and step == "swb")
+        skippable = self.ch8_mode == "mix" and step == "swb"
         suffix = "；不分配就点「跳过本步」" if skippable else ""
         if step == "knob":
             self.message = "把模式旋钮转到最低档（第 1 档），然后点击「准备好了」"
@@ -292,10 +441,16 @@ class JoystickWizard:
             self.message = "把三档开关 SWA 拨到最低档（下），然后点击「准备好了」"
         elif step == "mixsw":
             self.message = "把参与混控的两档开关拨到「LOW/关」，然后点击「准备好了」"
-        elif step == "swc":
-            self.message = f"把 NAV WP 开关拨到「LOW/关」，然后点击「准备好了」{suffix}"
         elif step == "swb":
             self.message = f"把 ARM 开关拨到「上锁/未解锁」，然后点击「准备好了」{suffix}"
+
+    def _enter_extras_locked(self) -> None:
+        self.phase = "extras"
+        self.detector = None
+        self.message = (
+            "可选：为空闲通道添加命名绑定（键盘按键或手柄开关）。"
+            "不添加就直接点「下一步」完成向导"
+        )
 
     def _enter_detect_locked(self) -> None:
         step = self.steps[self.step_index]
@@ -319,10 +474,10 @@ class JoystickWizard:
             else:
                 self.message = f"现在把 SWA 拨到最高档（上），保持约 {SETUP_MODE_HOLD_SECONDS:.0f} 秒"
             return
-        if step in ("mixsw", "swc", "swb"):
+        if step in ("mixsw", "swb"):
             self.phase = "detect"
             self.detector = None
-            high = {"mixsw": "HIGH/开", "swc": "HIGH/开", "swb": "解锁"}[step]
+            high = {"mixsw": "HIGH/开", "swb": "解锁"}[step]
             self.message = f"现在把开关拨到「{high}」位置"
             return
         spec = self._current_spec()
@@ -351,6 +506,8 @@ class JoystickWizard:
             self.phase = "done"
             self.message = "全部采集完成，核对结果后点击「校验并保存」"
             self.detector = None
+        elif step == "extras":
+            self._enter_extras_locked()
         elif step in PREPARE_STEPS:
             self._enter_prepare_locked()
         else:
@@ -426,6 +583,40 @@ class JoystickWizard:
             i for i, b in enumerate(buttons)
             if i < len(self.baseline_buttons) and bool(b) != self.baseline_buttons[i]
         ]
+
+        cap = self.extras_capturing
+        if cap is not None and cap.get("kind") == "button":
+            if time.monotonic() > cap["deadline"]:
+                self.extras_capturing = None
+                self.extra_error = "超时，没有检测到开关动作"
+            else:
+                changed = [
+                    i for i, b in enumerate(buttons)
+                    if i < len(cap["baseline"]) and bool(b) != cap["baseline"][i]
+                ]
+                if len(changed) == 1:
+                    button = changed[0]
+                    owner = next(
+                        (label for sid, label in _BUTTON_STEP_LABELS.items()
+                         if (self.results.get(sid) or {}).get("button") == button),
+                        None,
+                    ) or next(
+                        (e["name"] for e in self.extras
+                         if e["kind"] == "button" and e["button"] == button),
+                        None,
+                    )
+                    if owner is not None:
+                        self.extra_error = f"button {button} 已被「{owner}」占用，请换一个开关"
+                    else:
+                        self.extras.append({
+                            "kind": "button", "name": cap["name"],
+                            "channel": cap["channel"], "button": button,
+                            "inverted": not bool(buttons[button]),
+                        })
+                        self.extra_error = ""
+                    self.extras_capturing = None
+                elif len(changed) > 1:
+                    self.extra_error = f"多个按钮同时变化 {changed}；只拨动一个开关"
 
         if self.phase == "release":
             released = bool(self.center_axes) and all(
@@ -647,13 +838,22 @@ class JoystickWizard:
                 result_rows.append(f"CH8 混控 SWA：axis {r['axis']}（3 档 x 两档，{'反向' if r['reverse'] else '正向'}）")
             if self.results.get("mixsw"):
                 result_rows.append(f"CH8 混控两档开关：button {self.results['mixsw']['button']}")
-            for sid, label in (("swc", "CH6 NAV WP"), ("swb", "CH5 ARM")):
-                if sid in self.results:
-                    r = self.results[sid]
-                    if r is None:
-                        result_rows.append(f"{label}：跳过（不分配通道）")
-                    else:
-                        result_rows.append(f"{label}：button {r['button']}")
+            if "swb" in self.results:
+                r = self.results["swb"]
+                if r is None:
+                    result_rows.append("CH5 ARM：跳过（不分配通道）")
+                else:
+                    result_rows.append(f"CH5 ARM：button {r['button']}")
+            for e in self.extras:
+                if e["kind"] == "key":
+                    result_rows.append(f"CH{e['channel']} {e['name']}：键盘 {e['key']}")
+                else:
+                    result_rows.append(f"CH{e['channel']} {e['name']}：button {e['button']}")
+            cap = self.extras_capturing
+            extras_capturing = (
+                {"kind": cap["kind"], "name": cap["name"], "channel": cap["channel"]}
+                if cap else None
+            )
             return {
                 "kind": self.kind,
                 "device": self.device_name,
@@ -668,6 +868,9 @@ class JoystickWizard:
                 "telemetry": dict(self.telemetry),
                 "axis_map": axis_map,
                 "results": result_rows,
+                "extras": [dict(e) for e in self.extras],
+                "extras_capturing": extras_capturing,
+                "extra_error": self.extra_error,
                 "can_save": step == "done" and self.phase == "done",
             }
 
@@ -675,17 +878,21 @@ class JoystickWizard:
         with self.lock:
             if not (self.steps[self.step_index] == "done" and self.phase == "done"):
                 raise RuntimeError("采集尚未完成")
+            missing = [s[1] for s in STICK_SPECS if s[0] not in self.results]
+            if missing:
+                raise RuntimeError("还有步骤未采集：" + "、".join(missing))
+            if self.ch8_mode == "mix":
+                if not self.results.get("swa") or not self.results.get("mixsw"):
+                    raise RuntimeError("混控步骤（SWA / 两档开关）尚未采集")
+            elif not self.results.get("knob"):
+                raise RuntimeError("模式旋钮尚未采集")
             detected = [
                 (r["channel"], r["axis"], r["kind"], r["reverse"])
                 for r in (self.results[s[0]] for s in STICK_SPECS)
             ]
 
-            def _switch(sid):
-                r = self.results.get(sid)
-                return (r["button"], r["inverted"]) if r else None
-
-            swc = _switch("swc")
-            swb = _switch("swb")
+            r = self.results.get("swb")
+            swb = (r["button"], r["inverted"]) if r else None
             knob = None
             mix = None
             if self.ch8_mode == "mix":
@@ -727,8 +934,28 @@ class JoystickWizard:
             except (OSError, ValueError):
                 data = {}
             data = sitlctl.build_joystick_config(
-                data, self.device_name, detected, knob, swc, swb, mix=mix,
+                data, self.device_name, detected, knob, swb, mix=mix,
                 centers=centers, spans=spans)
+            key_extras = []
+            for e in self.extras:
+                if e["kind"] == "key":
+                    key_extras.append({
+                        "name": e["name"], "key": e["key"],
+                        "channel": e["channel"],
+                        "low": 1000, "high": 2000, "toggle": True,
+                    })
+                else:
+                    inverted = bool(e.get("inverted"))
+                    data["buttons"].append({
+                        "button": e["button"], "channel": e["channel"],
+                        "low": 2000 if inverted else 1000,
+                        "high": 1000 if inverted else 2000,
+                        "toggle": False, "name": e["name"],
+                    })
+                    data["channel_map"][str(e["channel"])] = (
+                        f"{e['name']} (button{e['button']})"
+                    )
+            data["extras"] = key_extras
             return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
@@ -755,7 +982,8 @@ class KeyboardWizard:
         except (OSError, ValueError):
             self.keys = {}
 
-    def op(self, action: str, target: str | None = None) -> tuple[bool, str]:
+    def op(self, action: str, target: str | None = None,
+           payload: dict | None = None) -> tuple[bool, str]:
         with self.lock:
             if action == "cancel":
                 self.stop_event.set()
@@ -907,7 +1135,7 @@ def op(payload: dict) -> tuple[bool, str]:
         return False, "向导未在运行"
     action = str(payload.get("op", ""))
     target = payload.get("action")
-    return session.op(action, target)
+    return session.op(action, target, payload)
 
 
 def build_text() -> str:

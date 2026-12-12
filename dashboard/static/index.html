@@ -426,6 +426,22 @@
             </div>
             <div class="wizard-msg err-text" id="wizard-warn"></div>
             <div class="wizard-results" id="wizard-results"></div>
+            <div class="wizard-extras hidden" id="wizard-extras">
+              <table class="tbl ed-tbl" id="wizard-extras-tbl">
+                <thead><tr><th>名称</th><th>类型</th><th>绑定</th><th>通道</th><th></th></tr></thead>
+                <tbody></tbody>
+              </table>
+              <div class="wizard-extras-form">
+                <input id="we-name" placeholder="名称" maxlength="20">
+                <select id="we-kind">
+                  <option value="key">键盘按键</option>
+                  <option value="button">手柄开关</option>
+                </select>
+                <input id="we-channel" type="number" min="6" max="16" value="6" title="通道号">
+                <button class="btn btn-sm" id="we-add">采集并添加</button>
+              </div>
+              <div class="err-text" id="we-error"></div>
+            </div>
           </div>
         </div>
       </div>

@@ -1655,8 +1655,11 @@ function renderJoyWizard(st) {
     st.phase === "failed" ? "本步失败，可重试" :
     st.phase === "done" ? "采集完成" :
     st.attempts > 0 ? `第 ${st.attempts + 1} 次尝试` : "";
+  const extrasStep = st.step === "extras" && st.phase === "extras";
+  const readyBtn = $("#wizard-ready");
+  readyBtn.textContent = extrasStep ? "下一步" : "准备好了";
   wizardShow($("#wizard-start"), false);
-  wizardShow($("#wizard-ready"), st.phase === "prepare");
+  wizardShow(readyBtn, st.phase === "prepare" || extrasStep);
   wizardShow($("#wizard-retry"), st.phase === "failed");
   wizardShow($("#wizard-restart"), true);
   wizardShow($("#wizard-save"), !!st.can_save);
@@ -1665,9 +1668,50 @@ function renderJoyWizard(st) {
   if (ch8) ch8.checked = true;
   wizardShow(
     $("#wizard-skip"),
-    (st.step === "swc" || (st.ch8_mode === "mix" && st.step === "swb"))
+    st.ch8_mode === "mix" && st.step === "swb"
       && (st.phase === "prepare" || st.phase === "detect"),
   );
+  renderWizExtras(st);
+}
+
+/* extras step: named custom bindings (keyboard key or joystick switch) on
+   free channels. */
+function renderWizExtras(st) {
+  const panel = $("#wizard-extras");
+  const active = st.step === "extras" && st.phase === "extras";
+  wizardShow(panel, active);
+  if (!active) return;
+  const cap = st.extras_capturing || null;
+  const rows = st.extras || [];
+  const tbody = $("#wizard-extras-tbl tbody");
+  const sig =
+    rows.map((e) => `${e.kind}:${e.name}:${e.channel}:${e.key ?? e.button}`).join()
+    + `|${cap ? `${cap.kind}:${cap.name}` : ""}`;
+  if (tbody._sig !== sig) {
+    tbody._sig = sig;
+    tbody.innerHTML = "";
+    rows.forEach((e, idx) => {
+      const tr = document.createElement("tr");
+      const tdName = document.createElement("td");
+      tdName.textContent = e.name;
+      const tdKind = document.createElement("td");
+      tdKind.textContent = e.kind === "key" ? "键盘按键" : "手柄开关";
+      const tdBind = document.createElement("td");
+      tdBind.textContent = e.kind === "key" ? e.key : `button ${e.button}`;
+      const tdCh = document.createElement("td");
+      tdCh.textContent = `CH${e.channel}`;
+      const tdOps = document.createElement("td");
+      tdOps.appendChild(delButton(() => wizardOp({ op: "extra_remove", index: idx })));
+      tr.append(tdName, tdKind, tdBind, tdCh, tdOps);
+      tbody.appendChild(tr);
+    });
+  }
+  const addBtn = $("#we-add");
+  addBtn.disabled = !!cap;
+  addBtn.textContent = cap
+    ? (cap.kind === "key" ? "请按键…（30 秒内）" : "请拨动开关…（30 秒内）")
+    : "采集并添加";
+  $("#we-error").textContent = st.extra_error || "";
 }
 
 /* wizard joystick gimbals: driven by the wizard's own raw axis telemetry,
@@ -1782,6 +1826,15 @@ $("#wizard-ready").addEventListener("click", () => wizardOp({ op: "ready" }));
 $("#wizard-retry").addEventListener("click", () => wizardOp({ op: "retry" }));
 $("#wizard-restart").addEventListener("click", () => wizardOp({ op: "restart" }));
 $("#wizard-skip").addEventListener("click", () => wizardOp({ op: "skip" }));
+$("#we-add").addEventListener("click", async () => {
+  const r = await wizardOp({
+    op: "extra_capture",
+    name: $("#we-name").value.trim(),
+    channel: parseInt($("#we-channel").value, 10),
+    kind: $("#we-kind").value,
+  });
+  if (r.rc !== 0) $("#we-error").textContent = r.output;
+});
 $$('input[name="wizard-ch8-mode"]').forEach((radio) => {
   radio.addEventListener("change", () => wizardStart("joystick"));
 });

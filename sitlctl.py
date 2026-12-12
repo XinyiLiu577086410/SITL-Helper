@@ -2017,7 +2017,6 @@ def build_joystick_config(
     device_name: str,
     detected: list[tuple[int, int, str, bool]],
     knob: tuple[int, bool] | None,
-    swc: tuple[int, bool] | None,
     swb: tuple[int, bool] | None,
     mix: tuple[int, bool, tuple[int, bool]] | None = None,
     centers: dict[int, float] | None = None,
@@ -2029,9 +2028,9 @@ def build_joystick_config(
     styles: ``knob`` is (axis, reverse) for the 6-position mode knob; or
     ``mix`` is (swa_axis, swa_reverse, mix_switch) which builds CH8 directly
     from SWA (raw tri axis) x a 2-position switch (raw button) via a combine
-    rule, consuming no intermediate channels.  ``swc``/``swb`` are
-    (button, inverted) for NAV WP / ARM; either may be None when the wizard
-    skipped it (channel parked at 1000, no channel_map label).
+    rule, consuming no intermediate channels.  ``swb`` is (button, inverted)
+    for ARM, or None when the wizard skipped it (channel left unassigned so
+    the user can own it later via extras or the mapping editor).
     ``centers`` maps axis -> measured raw resting value (stick calibration).
     ``spans`` maps axis -> (lo, hi) measured raw travel extremes; the bridge
     maps them to 1000/2000 us so the physical stick throw uses the full range.
@@ -2092,22 +2091,18 @@ def build_joystick_config(
         )
         data["combine"] = []
         channel_map["8"] = f"6-position mode (axis{knob[0]})"
-    for channel, label, switch in ((5, "ARM", swb), (6, "NAV WP", swc)):
-        if switch is None:
-            # Skipped: leave the channel unassigned (no parked constant) so
-            # the user can own it later via extras or the mapping editor.
-            continue
-        button, invert = switch
+    if swb is not None:
+        button, invert = swb
         buttons.append(
             {
                 "button": button,
-                "channel": channel,
+                "channel": 5,
                 "low": 2000 if invert else 1000,
                 "high": 1000 if invert else 2000,
                 "toggle": False,
             }
         )
-        channel_map[str(channel)] = f"{label} (button{button})"
+        channel_map["5"] = f"ARM (button{button})"
     data["axes"] = axes
     data["buttons"] = buttons
     data["constants"] = constants
@@ -2164,36 +2159,22 @@ def cmd_setup(no_write: bool = False, restart: bool = False) -> int:
             return 1
         print(f"  => 模式旋钮：axis {knob[0]}，{'反向' if knob[1] else '正向'}")
 
-        swc = _detect_switch(pad, "CH6 NAV WP")
-        if swc is None:
-            err("CH6 NAV WP：连续 3 次检测失败，中止")
-            return 1
-
-        for _attempt in range(3):
-            swb = _detect_switch(pad, "CH5 解锁 ARM", low_label="上锁/未解锁", high_label="解锁")
-            if swb is None:
-                err("CH5 ARM：连续 3 次检测失败，中止")
-                return 1
-            if swb[0] == swc[0]:
-                print(f"  CH6 NAV WP 和 ARM 都检测到 button {swb[0]}；请给 ARM 换一个开关")
-                continue
-            break
-        else:
-            err("CH5 ARM：连续 3 次与 CH6 NAV WP 使用同一个按钮，中止")
+        swb = _detect_switch(pad, "CH5 解锁 ARM", low_label="上锁/未解锁", high_label="解锁")
+        if swb is None:
+            err("CH5 ARM：连续 3 次检测失败，中止")
             return 1
     except KeyboardInterrupt:
         print("\n已取消，未写入任何内容")
         return 130
 
     axis_of = {channel: axis for channel, axis, _kind, _reverse in detected}
-    data = build_joystick_config(_read_hid_data(), pad.name, detected, knob, swc, swb)
+    data = build_joystick_config(_read_hid_data(), pad.name, detected, knob, swb)
 
     print("\n=== 结果 ===")
     print(f"设备：{pad.name}  轴数={pad.num_axes} 按钮数={pad.num_buttons}")
     for channel, axis, kind, reverse in sorted(detected):
         print(f"CH{channel}     axis {axis}  {kind}，{'反向' if reverse else '正向'}")
     print(f"CH8     axis {knob[0]}  6 档模式，{'反向' if knob[1] else '正向'}")
-    print(f"CH6     button {swc[0]}  NAV WP")
     print(f"CH5     button {swb[0]}  ARM")
 
     if no_write:
