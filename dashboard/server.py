@@ -541,11 +541,9 @@ PROFILE_NAME = re.compile(r"^[0-9A-Za-z_\-一-鿿][0-9A-Za-z_\- 一-鿿]{0,39}$"
 
 
 AXIS_KINDS = {"bipolar", "unipolar", "tri", "binary", "multi"}
-REQUIRED_KEY_ACTIONS = (
-    "roll_left", "roll_right", "pitch_up", "pitch_down",
-    "yaw_left", "yaw_right", "throttle_up", "throttle_down", "arm", "nav_wp",
-    "mode_1", "mode_2", "mode_3", "mode_4", "mode_5", "mode_6",
-)
+# Single source of truth lives in scripts/keyboard_input.py (wizard.py's
+# import of sitlctl has already put scripts/ on sys.path).
+from keyboard_input import REQUIRED_KEYBOARD_ACTIONS  # noqa: E402
 
 
 def validate_config_text(text: str) -> tuple[bool, str]:
@@ -567,7 +565,7 @@ def validate_config_text(text: str) -> tuple[bool, str]:
     keyboard = data.get("keyboard") or {}
     keys = keyboard.get("keys") or {}
     if keyboard.get("enabled") and str(keyboard.get("source", "auto")) in ("auto", "keyboard"):
-        missing = [a for a in REQUIRED_KEY_ACTIONS if a not in keys]
+        missing = [a for a in REQUIRED_KEYBOARD_ACTIONS if a not in keys]
         if missing:
             return False, "keyboard.keys 缺少动作：" + "、".join(missing)
     bad_key = next((a for a, k in keys.items() if not str(k).strip()), None)
