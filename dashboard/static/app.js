@@ -1380,11 +1380,8 @@ function buildModeViz(ch8) {
         cells.push(cell);
       }
     }
-    const dot = document.createElement("i");
-    dot.className = "viz-dot";
-    el.appendChild(dot);
     box.appendChild(el);
-    box._viz = { kind: "mix", a, b, dot, cells };
+    box._viz = { kind: "mix", a, b, cells };
   }
 }
 
@@ -1444,11 +1441,6 @@ function updateModeViz(data) {
       }
     }
     const idx = aLevel === null ? null : bLevel * viz.a + aLevel;
-    viz.dot.style.opacity = idx === null ? "0" : "1";
-    if (idx !== null) {
-      viz.dot.style.left = (((aLevel + 0.5) / viz.a) * 100).toFixed(2) + "%";
-      viz.dot.style.top = (((bLevel + 0.5) / viz.b) * 100).toFixed(2) + "%";
-    }
     viz.cells.forEach((c, i) => c.classList.toggle("active", i === idx));
   }
 }
