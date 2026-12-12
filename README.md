@@ -35,8 +35,8 @@ Configurator <──> INAV SITL(TCP 5760：MSP 配置/CLI)
 
 ## 安装
 
-1. **X-Plane 11/12**，并把 `3rdparty/INAV-X-Plane-HITL` 的 `64/win.xpl` 装到
-   `Resources/plugins`（套件内已带，详见该目录说明）。
+1. **X-Plane 11/12**，并把 [INAV-X-Plane-HITL](https://github.com/RomanLut/INAV-X-Plane-HITL)
+   的 `64/win.xpl` 装到 `Resources/plugins`。
 2. **INAV Configurator 10.0.0**（自带的 `inav_SITL.exe` 就是飞控本体，`sitlctl`
    自动探测）。
 3. **Python 3.12+**；用手柄需要 `pygame`（`pip install pygame`，或解压到 `.deps\`）。
@@ -132,9 +132,9 @@ sitlctl.cmd config check     REM 映射文件三重校验
 ## 参考
 
 - [INAV](https://github.com/iNavFlight/inav) 10.0 · [INAV Configurator](https://github.com/iNavFlight/inav-configurator)
-- [INAV-X-Plane-HITL](3rdparty/INAV-X-Plane-HITL/) 插件
+- [INAV-X-Plane-HITL](https://github.com/RomanLut/INAV-X-Plane-HITL) 插件
 - 调研与协议笔记：[docs/SOLUTION.md](docs/SOLUTION.md)
 
 ## 开源协议
 
-本项目以 [GPL-3.0](LICENSE) 协议开源。`3rdparty/` 下的第三方项目（INAV、INAV-X-Plane-HITL 等）遵循其各自的许可证。
+本项目以 [GPL-3.0](LICENSE) 协议开源。本项目依赖的第三方项目（INAV、INAV-X-Plane-HITL 等）遵循其各自的许可证。

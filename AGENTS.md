@@ -30,6 +30,7 @@
 | `config/runtime/` | eeprom `plane.bin` + 各类自动备份（勿动） |
 | `run/` | pid 文件、`channels.json`（桥→看板状态）、`input-mode.json`（看板→桥命令） |
 | `logs/` | `sitl.log` / `bridge.log` / `sitlctl.log`，logpump 记录退出码 |
+| `3rdparty/` | **本地参考目录，不入库**（整目录已 gitignore）。`INAV-X-Plane-HITL/`（X-Plane HITL 插件，运行时装它的 `64/win.xpl` 和 Surfwing 飞机）、`inav/`、`inav-configurator/`（纯源码参考）。缺失时按上游 GitHub 重新 clone；运行时真正依赖的只有 HITL 插件和 Configurator 自带的 `inav_SITL.exe` |
 
 ## 4. 常用命令
 
