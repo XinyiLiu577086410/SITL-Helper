@@ -25,7 +25,7 @@ servo 6 1000 2000 1500 -100
 # safehome
 
 # Fixed Wing Approach
-fwapproach 8 6000 500 0 1 181 0
+fwapproach 8 6000 0 0 -25 0 0
 
 # geozone
 
@@ -33,6 +33,7 @@ fwapproach 8 6000 500 0 1 181 0
 
 # features
 feature THR_VBAT_COMP
+feature BLACKBOX
 feature PWM_OUTPUT_ENABLE
 feature FW_LAUNCH
 feature FW_AUTOTRIM
@@ -63,12 +64,11 @@ serial 3 33554432 4295082496 4295082496 8427199769 8427232055
 # Modes [aux]
 aux 0 0 0 1950 2050
 aux 1 1 3 950 1050
-aux 2 2 3 1150 1250
-aux 3 12 3 1350 1450
-aux 4 53 3 1550 1650
-aux 5 11 3 1750 1850
-aux 6 10 3 1950 2050
-aux 7 28 1 1950 2050
+aux 2 12 3 1150 1250
+aux 3 53 3 1550 1650
+aux 4 11 3 1750 1850
+aux 5 10 3 1950 2050
+aux 6 28 3 1350 1450
 
 # Adjustments [adjrange]
 
@@ -77,12 +77,7 @@ aux 7 28 1 1950 2050
 # temp_sensor
 
 # Mission Control Waypoints [wp]
-#wp 2 valid
-wp 0 1 289119749 1116386511 5000 0 0 0 0
-wp 1 8 289078213 1116363786 5000 0 0 0 165
-wp 2 1 288492533 1116024893 50000 0 0 0 0
-wp 3 1 288421092 1116848193 50000 0 0 0 0
-wp 4 1 288464227 1117457589 50000 0 0 0 165
+#wp 0 invalid
 
 # OSD [osd_layout]
 osd_layout 0 0 3 1 H
@@ -179,7 +174,8 @@ osd_layout 0 169 1 1 H
 osd_custom_elements 0 1 0 0 0 0 0 0 0 "GPS STAT"
 
 # master
-set ins_gravity_cmss =  980.699
+set gyro_main_lpf_hz = 110
+set ins_gravity_cmss =  980.549
 set acc_hardware = FAKE
 set opflow_scale =  4.449
 set align_mag = CW270FLIP
@@ -199,6 +195,7 @@ set inav_allow_gps_fix_estimation = ON
 set nav_wp_radius = 3000
 set nav_wp_max_safe_distance = 500
 set nav_rth_allow_landing = FS_ONLY
+set nav_max_altitude = 40000
 set nav_rth_altitude = 11900
 set nav_rth_home_altitude = 11900
 set nav_cruise_yaw_rate = 80
@@ -295,6 +292,15 @@ set yaw_rate = 6
 # control_profile
 control_profile 3
 
+set mc_p_pitch = 44
+set mc_i_pitch = 82
+set mc_d_pitch = 25
+set mc_cd_pitch = 110
+set mc_i_roll = 75
+set mc_cd_roll = 100
+set mc_p_yaw = 45
+set mc_i_yaw = 80
+set mc_cd_yaw = 100
 set fw_p_pitch = 13
 set fw_i_pitch = 5
 set fw_d_pitch = 5
@@ -306,18 +312,19 @@ set fw_p_yaw = 50
 set fw_i_yaw = 0
 set fw_d_yaw = 20
 set fw_ff_yaw = 255
-set dterm_lpf_hz = 10
+set dterm_lpf_hz = 105
 set fw_turn_assist_pitch_gain =  0.400
 set nav_fw_pos_z_p = 25
 set nav_fw_pos_z_d = 8
 set nav_fw_pos_xy_p = 55
 set d_boost_min =  1.000
 set d_boost_max =  1.000
-set rc_expo = 30
-set rc_yaw_expo = 30
-set roll_rate = 18
-set pitch_rate = 9
-set yaw_rate = 4
+set smith_predictor_delay =  1.447
+set rc_yaw_expo = 70
+set roll_rate = 60
+set pitch_rate = 60
+set yaw_rate = 50
+set ez_enabled = ON
 
 # mixer_profile
 mixer_profile 1
@@ -392,7 +399,7 @@ set battery_capacity_critical = 1200
 set throttle_idle =  5.000
 
 # restore original profile selection
-control_profile 2
+control_profile 3
 mixer_profile 1
 battery_profile 1
 
