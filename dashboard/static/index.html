@@ -44,22 +44,22 @@
         <line id="edge-hid" x1="212" y1="300" x2="262" y2="300" class="edge"/>
         <path id="edge-5762" class="edge" fill="none" marker-end="url(#arrow)"
               d="M452,300 L480,300 Q490,300 490,310 L490,359 Q490,369 500,369 L516,369"/>
-        <line id="edge-5760" x1="745" y1="104" x2="745" y2="118" class="edge"
+        <line id="edge-5760" x1="745" y1="98" x2="745" y2="118" class="edge"
               marker-end="url(#arrow)"/>
         <path id="edge-5761" class="edge" fill="none" marker-end="url(#arrow)"
-              d="M876,410 L839,410 Q829,410 829,400 L829,311 Q829,301 819,301 L782,301"/>
-        <line id="edge-xplane" x1="998" y1="336" x2="998" y2="362" class="edge"
+              d="M876,420 L839,420 Q829,420 829,410 L829,311 Q829,301 819,301 L782,301"/>
+        <line id="edge-xplane" x1="998" y1="336" x2="998" y2="372" class="edge"
               marker-end="url(#arrow)" marker-start="url(#arrow)"/>
         <path id="edge-5763" class="edge" fill="none" marker-end="url(#arrow)"
-              d="M782,437 L830,437 Q840,437 840,447 L840,474 Q840,484 850,484 L892,484"/>
+              d="M782,437 L830,437 Q840,437 840,447 L840,484 Q840,494 850,494 L892,494"/>
       </g>
       <g class="edge-labels">
         <text x="237" y="290" class="edge-label">USB HID</text>
         <text x="490" y="352" class="edge-label">5762</text>
-        <text x="790" y="160" class="edge-label">5760 · MSP</text>
+        <text x="737" y="111" class="edge-label" text-anchor="end">5760 · MSP</text>
         <text x="838" y="356" class="edge-label">5761</text>
-        <text x="1008" y="352" class="edge-label">XPLM</text>
-        <text x="800" y="492" class="edge-label">5763 · DP</text>
+        <text x="1008" y="358" class="edge-label">XPLM</text>
+        <text x="850" y="500" class="edge-label" text-anchor="middle">5763 · DP</text>
       </g>
 
       <!-- ===== HID controller ===== -->
@@ -118,10 +118,10 @@
 
       <!-- ===== Configurator ===== -->
       <g id="node-configurator" class="node node-off">
-        <rect x="527" y="8" width="244" height="96" rx="14"/>
-        <text x="649" y="46" class="node-title">INAV Configurator</text>
-        <text x="649" y="70" class="node-sub">配置 / CLI / 接收机</text>
-        <text x="649" y="92" class="node-mono" id="conf-state">未连接</text>
+        <rect x="527" y="2" width="244" height="96" rx="14"/>
+        <text x="649" y="40" class="node-title">INAV Configurator</text>
+        <text x="649" y="64" class="node-sub">配置 / CLI / 接收机</text>
+        <text x="649" y="86" class="node-mono" id="conf-state">未连接</text>
       </g>
 
       <!-- ===== X-Plane ===== -->
@@ -135,14 +135,14 @@
 
       <!-- ===== HITL plugin (OSD is its sub-module) ===== -->
       <g id="node-hitl" class="node node-off">
-        <rect x="876" y="362" width="244" height="170" rx="14"/>
-        <text x="998" y="396" class="node-title">INAV HITL 插件</text>
-        <text x="998" y="420" class="node-sub" id="hitl-sub">win.xpl · 传感器+控制+OSD</text>
-        <text x="998" y="442" class="node-mono" id="hitl-state">连接：—</text>
+        <rect x="876" y="372" width="244" height="160" rx="14"/>
+        <text x="998" y="406" class="node-title">INAV HITL 插件</text>
+        <text x="998" y="430" class="node-sub" id="hitl-sub">win.xpl · 传感器+控制+OSD</text>
+        <text x="998" y="452" class="node-mono" id="hitl-state">连接：—</text>
         <g id="node-osd" class="node node-off">
-          <rect x="892" y="452" width="212" height="64" rx="10"/>
-          <text x="998" y="480" class="node-sub">OSD 显示端口</text>
-          <text x="998" y="502" class="node-sub">UART4 画布 · 经 5761 绘制</text>
+          <rect x="892" y="462" width="212" height="64" rx="10"/>
+          <text x="998" y="490" class="node-sub">OSD 显示端口</text>
+          <text x="998" y="512" class="node-sub">UART4 画布 · 经 5761 绘制</text>
         </g>
       </g>
     </svg>
