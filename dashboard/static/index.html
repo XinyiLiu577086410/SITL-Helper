@@ -31,6 +31,28 @@
       <span class="hint">布局参考 docs/architecture.png，连线随 TCP 连接状态点亮</span>
     </div>
     <svg id="arch" viewBox="0 0 1160 620" role="img" aria-label="系统架构图">
+      <!-- ===== edges ===== -->
+      <!-- SITL box: x 516-782, y 118-510; UART row centers: 233/301/369/437 -->
+      <g class="edges">
+        <line id="edge-hid" x1="212" y1="300" x2="262" y2="300" class="edge"/>
+        <path id="edge-5762" class="edge" fill="none"
+              d="M452,300 L480,300 Q490,300 490,310 L490,359 Q490,369 500,369 L516,369"/>
+        <path id="edge-5760" class="edge" fill="none"
+              d="M771,50 L810,50 Q820,50 820,60 L820,223 Q820,233 810,233 L782,233"/>
+        <path id="edge-5761" class="edge" fill="none"
+              d="M876,420 L839,420 Q829,420 829,410 L829,311 Q829,301 819,301 L782,301"/>
+        <line id="edge-xplane" x1="998" y1="336" x2="998" y2="372" class="edge"/>
+        <path id="edge-5763" class="edge" fill="none"
+              d="M782,437 L830,437 Q840,437 840,447 L840,484 Q840,494 850,494 L892,494"/>
+      </g>
+      <g class="edge-labels">
+        <text x="237" y="290" class="edge-label">USB HID</text>
+        <text x="490" y="352" class="edge-label">5762</text>
+        <text x="830" y="145" class="edge-label">5760 · MSP</text>
+        <text x="838" y="356" class="edge-label">5761</text>
+        <text x="1008" y="358" class="edge-label">XPLM</text>
+        <text x="862" y="500" class="edge-label" text-anchor="end">5763 · DP</text>
+      </g>
 
       <!-- ===== HID controller ===== -->
       <g id="node-hid" class="node node-off">
@@ -114,29 +136,6 @@
           <text x="998" y="490" class="node-sub">OSD 显示端口</text>
           <text x="998" y="512" class="node-sub">UART4 画布 · 经 5761 绘制</text>
         </g>
-      </g>
-
-      <!-- ===== edges (drawn on top of nodes; tips run 6 px into the boxes) ===== -->
-      <!-- SITL box: x 516-782, y 118-510; UART row centers: 233/301/369/437 -->
-      <g class="edges">
-        <line id="edge-hid" x1="218" y1="300" x2="256" y2="300" class="edge"/>
-        <path id="edge-5762" class="edge" fill="none"
-              d="M446,300 L480,300 Q490,300 490,310 L490,359 Q490,369 500,369 L522,369"/>
-        <path id="edge-5760" class="edge" fill="none"
-              d="M765,50 L810,50 Q820,50 820,60 L820,223 Q820,233 810,233 L776,233"/>
-        <path id="edge-5761" class="edge" fill="none"
-              d="M870,420 L839,420 Q829,420 829,410 L829,311 Q829,301 819,301 L776,301"/>
-        <line id="edge-xplane" x1="998" y1="342" x2="998" y2="366" class="edge"/>
-        <path id="edge-5763" class="edge" fill="none"
-              d="M776,437 L830,437 Q840,437 840,447 L840,484 Q840,494 850,494 L886,494"/>
-      </g>
-      <g class="edge-labels">
-        <text x="237" y="290" class="edge-label">USB HID</text>
-        <text x="490" y="352" class="edge-label">5762</text>
-        <text x="830" y="145" class="edge-label">5760 · MSP</text>
-        <text x="838" y="356" class="edge-label">5761</text>
-        <text x="1008" y="358" class="edge-label">XPLM</text>
-        <text x="868" y="500" class="edge-label" text-anchor="end">5763 · DP</text>
       </g>
     </svg>
   </section>
