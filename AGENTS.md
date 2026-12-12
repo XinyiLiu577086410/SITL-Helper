@@ -58,6 +58,7 @@ sitlctl.cmd kill-strays                              REM 杀掉未托管的 inav
 10. 看板服务器若是开发中临时起的，交付前确认归属：用户在用时保持运行并说明；否则停掉（Kimi 托管预览的生命周期由客户端负责）。
 11. **CH8 六段模式有两种来源**（向导里二选一）：模式旋钮（axis kind=multi 6 档），或三档 × 两档开关混控。混控的 combine 直读原始输入（`combine{channel:8, a_axis:5, b_button:1, a_levels:3, b_levels:2}`），不占用中间通道（2026-12-12 起；旧的 `a:7, b:9` 中间通道形式仍兼容）。索引是 b 粗位：SWA 扫 1-2-3（两档低）/ 4-5-6（两档高）。模式 1-6 的含义只由 INAV 配置决定，面板/向导一律不显示预设模式名。
 12. **附加绑定（extras）**：`config.extras[] = {name, key, channel, low, high, toggle}`，键盘键→任意空闲通道，手柄/键盘输入源下都生效（`ExtraKeys.apply` 在帧合成后叠加）；通道所有权唯一（与 axes/buttons/combine/constants 冲突时 config check 报错）。手柄侧命名用 axes[]/buttons[] 的可选 `name` 字段（仅显示）。通道表/模式卡的数据来自 `/api/config`（含 `ch8` 描述）与 `/api/channels`（SHM raw_axes/raw_buttons）。
+13. **术语：armed = 解锁（可飞），disarmed = 上锁**，不要写反。**armed 时固件拒绝 MSP_EEPROM_WRITE 和 MSP_REBOOT**（`fc_msp.c` 的 ARMED 保护，写 eeprom 会 suspendRxSignal）——Configurator 的 Save and Reboot 静默失败、OSD 不闪，先上锁再保存。未 armed 时 SITL 重启走 `execvp` 原地重 exec（pid 不变），日志出现 `[SYSTEM] Reset`。
 
 ## 6. 运行模型（稳态全飞）
 
