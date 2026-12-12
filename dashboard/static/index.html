@@ -63,7 +63,7 @@
       <!-- ===== bridge ===== -->
       <g id="node-bridge" class="node node-off">
         <rect x="262" y="242" width="190" height="116" rx="14"/>
-        <text x="357" y="278" class="node-title">hid2msp.py</text>
+        <text x="357" y="278" class="node-title">手柄桥</text>
         <text x="357" y="300" class="node-sub">HID/键盘 → MSP 接收机</text>
         <text x="357" y="324" class="node-mono" id="bridge-state">已停止</text>
         <text x="357" y="346" class="node-sub" id="bridge-target">127.0.0.1:5762</text>
@@ -204,9 +204,10 @@
       <div class="kbd-meta hint" id="kbd-meta"></div>
     </div>
     <div class="card">
-      <div class="card-title"><h2>六段模式 · CH8</h2><span class="hint">旋钮档位 / 键盘 1-6 → 飞行模式</span></div>
+      <div class="card-title"><h2>六段模式 · CH8</h2><span class="hint">模式 1-6 的具体含义由 INAV 模式配置决定</span></div>
+      <div id="mode-viz"></div>
       <table class="tbl" id="mode-table">
-        <thead><tr><th>档位</th><th>PWM</th><th>模式</th><th>键盘</th></tr></thead>
+        <thead><tr><th>档位</th><th>PWM</th><th>键盘</th></tr></thead>
         <tbody></tbody>
       </table>
     </div>
@@ -344,7 +345,7 @@
 
       <h3>组合通道 <button class="btn btn-sm" data-add="combine">+ 添加</button></h3>
       <table class="tbl ed-tbl" id="ed-combine">
-        <thead><tr><th>通道</th><th>A 通道</th><th>B 通道</th><th>A 档数</th><th>B 档数</th><th>PWM 值（逗号分隔）</th><th></th></tr></thead>
+        <thead><tr><th>通道</th><th>A 来源</th><th>B 来源</th><th>A 档数</th><th>B 档数</th><th>PWM 值（逗号分隔）</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
 
@@ -357,6 +358,12 @@
       <h3>键盘键位 <button class="btn btn-sm" data-add="keys">+ 添加</button></h3>
       <table class="tbl ed-tbl" id="ed-keys">
         <thead><tr><th>动作</th><th>按键（可点「录」后按下）</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+
+      <h3>附加绑定（键盘键 → 空闲通道，手柄飞行时同样生效） <button class="btn btn-sm" data-add="extras">+ 添加</button></h3>
+      <table class="tbl ed-tbl" id="ed-extras">
+        <thead><tr><th>名称</th><th>按键（可点「录」后按下）</th><th>通道</th><th>低 PWM</th><th>高 PWM</th><th>toggle</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
 
@@ -400,6 +407,12 @@
     <div class="editor-body">
       <div id="wizard-joy">
         <p class="hint wizard-warn">采集期间若桥在手柄/auto 模式，RC 会跟着手柄动作；建议先把输入源切到「键盘」或停止桥，并确保未解锁。点击左侧步骤可从该步重做。</p>
+        <div class="wizard-ch8" id="wizard-ch8">
+          <span class="wizard-ch8-label">CH8 六段模式来源：</span>
+          <label><input type="radio" name="wizard-ch8-mode" value="knob" checked> VRA 旋钮</label>
+          <label><input type="radio" name="wizard-ch8-mode" value="mix"> 三档 × 两档开关混控</label>
+          <span class="hint">（SM001 特别适配：PhoenixRC 模式下 SWA 三档可用）</span>
+        </div>
         <div class="wizard-cols">
           <ol class="wizard-steps" id="wizard-steps"></ol>
           <div class="wizard-stage">
@@ -431,6 +444,7 @@
         <button class="btn" id="wizard-restart">重新开始</button>
         <button class="btn" id="wizard-retry">重试本步</button>
         <button class="btn btn-primary" id="wizard-ready">准备好了</button>
+        <button class="btn" id="wizard-skip">跳过本步</button>
         <button class="btn btn-primary" id="wizard-save">校验并保存</button>
       </span>
     </div>

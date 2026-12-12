@@ -1531,11 +1531,27 @@ def validate_config(path: Path) -> list[str]:
             errors.append(f"{where}: must be an object")
             continue
         claim(item.get("channel"), where)
-        for key in ("a", "b"):
-            value = item.get(key)
+        a_axis = item.get("a_axis")
+        if a_axis is not None:
+            if not isinstance(a_axis, int) or a_axis < 0:
+                errors.append(f"{where}.a_axis: must be >= 0")
+        else:
+            value = item.get("a")
             if not isinstance(value, int) or not 1 <= value <= 16:
-                errors.append(f"{where}.{key}: must be channel 1..16")
-        for value in item.get("values", []) or []:
+                errors.append(f"{where}.a: must be channel 1..16 (or set a_axis)")
+        b_button = item.get("b_button")
+        if b_button is not None:
+            if not isinstance(b_button, int) or b_button < 0:
+                errors.append(f"{where}.b_button: must be >= 0")
+        else:
+            value = item.get("b")
+            if not isinstance(value, int) or not 1 <= value <= 16:
+                errors.append(f"{where}.b: must be channel 1..16 (or set b_button)")
+        values = item.get("values", []) or []
+        need = int(item.get("a_levels", 3)) * int(item.get("b_levels", 2))
+        if len(values) < need:
+            errors.append(f"{where}.values: need at least a_levels*b_levels ({need}) entries")
+        for value in values:
             _check_pwm(value, f"{where}.values", errors)
 
     for key, value in (data.get("constants", {}) or {}).items():
@@ -1546,6 +1562,26 @@ def validate_config(path: Path) -> list[str]:
             continue
         claim(channel, f"constants[{key}]")
         _check_pwm(value, f"constants[{key}]", errors)
+
+    for index, item in enumerate(data.get("extras", []) or []):
+        where = f"extras[{index}]"
+        if not isinstance(item, dict):
+            errors.append(f"{where}: must be an object")
+            continue
+        if not str(item.get("name", "")).strip():
+            errors.append(f"{where}: name must be non-empty")
+        claim(item.get("channel"), where)
+        key_name = str(item.get("key", "")).strip()
+        if not key_name:
+            errors.append(f"{where}: key must be non-empty")
+        else:
+            try:
+                resolve_combo(normalize_combo(key_name))
+            except ValueError as exc:
+                errors.append(f"{where}.key: {exc}")
+        _check_pwm(item.get("low", PWM_MIN), f"{where}.low", errors)
+        _check_pwm(item.get("high", PWM_MAX), f"{where}.high", errors)
+        has_mapping = True
 
     if "keyboard" in data:
         keyboard = data.get("keyboard") or {}
@@ -1974,42 +2010,81 @@ def build_joystick_config(
     data: dict,
     device_name: str,
     detected: list[tuple[int, int, str, bool]],
-    knob: tuple[int, bool],
-    swc: tuple[int, bool],
-    swb: tuple[int, bool],
+    knob: tuple[int, bool] | None,
+    swc: tuple[int, bool] | None,
+    swb: tuple[int, bool] | None,
+    mix: tuple[int, bool, tuple[int, bool]] | None = None,
+    centers: dict[int, float] | None = None,
 ) -> dict:
     """Merge wizard-detected joystick mappings into an existing config dict.
 
-    ``detected`` holds (channel, axis, kind, reverse) for CH1-4; ``knob`` is
-    (axis, reverse) for the 6-position mode knob; ``swc``/``swb`` are
-    (button, inverted) for NAV WP and ARM.
+    ``detected`` holds (channel, axis, kind, reverse) for CH1-4.  Two CH8
+    styles: ``knob`` is (axis, reverse) for the 6-position mode knob; or
+    ``mix`` is (swa_axis, swa_reverse, mix_switch) which builds CH8 directly
+    from SWA (raw tri axis) x a 2-position switch (raw button) via a combine
+    rule, consuming no intermediate channels.  ``swc``/``swb`` are
+    (button, inverted) for NAV WP / ARM; either may be None when the wizard
+    skipped it (channel parked at 1000, no channel_map label).
+    ``centers`` maps axis -> measured raw resting value (stick calibration).
     """
     axis_of = {channel: axis for channel, axis, _kind, _reverse in detected}
     axes = []
     for channel, axis, kind, reverse in sorted(detected):
+        entry = {
+            "axis": axis,
+            "channel": channel,
+            "kind": kind,
+            "trim": 1000 if kind == "unipolar" else 1500,
+            "reverse": reverse,
+            "deadband": 0.03,
+            "expo": 0.0,
+        }
+        center = (centers or {}).get(axis, 0.0)
+        if abs(center) > 0.005:
+            entry["center"] = round(center, 4)
+        axes.append(entry)
+    buttons = []
+    constants: dict[int, int] = {}
+    channel_map = {
+        "1": f"Roll (axis{axis_of[1]})",
+        "2": f"Pitch (axis{axis_of[2]})",
+        "3": f"Throttle (axis{axis_of[3]})",
+        "4": f"Yaw (axis{axis_of[4]})",
+    }
+    if mix is not None:
+        swa_axis, swa_reverse, mixsw = mix
+        data["combine"] = [
+            {
+                "channel": 8,
+                "a_levels": 3,
+                "b_levels": 2,
+                "values": [1000, 1200, 1400, 1600, 1800, 2000],
+                "a_axis": swa_axis,
+                "a_reverse": swa_reverse,
+                "b_button": mixsw[0],
+                "b_inverted": mixsw[1],
+            }
+        ]
+        channel_map["8"] = "6-position mode (SWA x 2-pos mix)"
+    else:
+        assert knob is not None
         axes.append(
             {
-                "axis": axis,
-                "channel": channel,
-                "kind": kind,
-                "trim": 1000 if kind == "unipolar" else 1500,
-                "reverse": reverse,
-                "deadband": 0.03,
-                "expo": 0.0,
+                "axis": knob[0],
+                "channel": 8,
+                "kind": "multi",
+                "levels": 6,
+                "values": [1000, 1200, 1400, 1600, 1800, 2000],
+                "reverse": knob[1],
             }
         )
-    axes.append(
-        {
-            "axis": knob[0],
-            "channel": 8,
-            "kind": "multi",
-            "levels": 6,
-            "values": [1000, 1200, 1400, 1600, 1800, 2000],
-            "reverse": knob[1],
-        }
-    )
-    buttons = []
-    for channel, (button, invert) in ((5, swb), (6, swc)):
+        data["combine"] = []
+        channel_map["8"] = f"6-position mode (axis{knob[0]})"
+    for channel, label, switch in ((5, "ARM", swb), (6, "NAV WP", swc)):
+        if switch is None:
+            constants[channel] = 1000  # parked low; no channel_map label
+            continue
+        button, invert = switch
         buttons.append(
             {
                 "button": button,
@@ -2019,19 +2094,12 @@ def build_joystick_config(
                 "toggle": False,
             }
         )
+        channel_map[str(channel)] = f"{label} (button{button})"
     data["axes"] = axes
     data["buttons"] = buttons
-    data["constants"] = {}
+    data["constants"] = constants
     data["notes"] = f"Calibrated with sitlctl setup joystick on Windows: {device_name}."
-    data["channel_map"] = {
-        "1": f"Roll (axis{axis_of[1]})",
-        "2": f"Pitch (axis{axis_of[2]})",
-        "3": f"Throttle (axis{axis_of[3]})",
-        "4": f"Yaw (axis{axis_of[4]})",
-        "5": f"SWB ARM (button{swb[0]})",
-        "6": f"SWC NAV WP (button{swc[0]})",
-        "8": f"6-position mode (axis{knob[0]})",
-    }
+    data["channel_map"] = channel_map
     return data
 
 
@@ -2163,12 +2231,12 @@ KEYBOARD_SETUP_STEPS = [
     ("throttle_down", "Throttle down"),
     ("arm", "Arm / disarm"),
     ("nav_wp", "NAV WP toggle"),
-    ("mode_1", "Mode 1 ANGLE"),
-    ("mode_2", "Mode 2 HORIZON"),
-    ("mode_3", "Mode 3 MANUAL"),
-    ("mode_4", "Mode 4 CRUISE"),
-    ("mode_5", "Mode 5 POSHOLD"),
-    ("mode_6", "Mode 6 RTH"),
+    ("mode_1", "Mode 1"),
+    ("mode_2", "Mode 2"),
+    ("mode_3", "Mode 3"),
+    ("mode_4", "Mode 4"),
+    ("mode_5", "Mode 5"),
+    ("mode_6", "Mode 6"),
 ]
 
 

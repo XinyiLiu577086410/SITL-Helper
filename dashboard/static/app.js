@@ -9,13 +9,9 @@ const CHANNEL_LABELS = {
   2: "Pitch 俯仰",
   3: "Throttle 油门",
   4: "Yaw 偏航",
-  5: "SWB → ARM 解锁",
-  6: "SWC → NAV WP",
-  7: "未使用",
+  5: "ARM 解锁",
   8: "六段模式",
-  9: "未使用",
 };
-const MODE_NAMES = ["ANGLE", "HORIZON", "MANUAL", "NAV CRUISE", "NAV POSHOLD", "NAV RTH"];
 const KEY_ACTION_LABELS = {
   roll_left: "Roll 左", roll_right: "Roll 右",
   pitch_up: "Pitch 上", pitch_down: "Pitch 下",
@@ -141,9 +137,11 @@ function renderStatus(s) {
   }
 
   // diagram nodes
+  const inputSrc = (s.input || {}).active || null;
   setNode("node-sitl", sitl.running ? "on" : "off");
   setNode("node-bridge", bridge.running ? (bridge.connected ? "on" : "warn") : "off");
-  setNode("node-hid", bridge.running ? "on" : "off");
+  // green only with a live input source; bridge up but no peripheral = yellow
+  setNode("node-hid", !bridge.running ? "off" : inputSrc ? "on" : "warn");
   setNode("node-xplane", xplane.running ? "on" : "off");
   setNode("node-hitl", hitl.connected ? "on" : hitl.installed ? "off" : "warn");
   setNode("node-configurator", (links["5760"] || {}).established > 0 ? "on" : "off");
@@ -382,19 +380,28 @@ async function loadConfig() {
       for (const row of cfg.channels || []) {
         const tr = document.createElement("tr");
         const label = row.label || CHANNEL_LABELS[row.channel] || "";
-        const src = (row.sources || []).map((x) => x.detail).join("；");
+        const extra = (row.sources || []).find((x) => x.kind === "extra");
+        const src = (row.sources || []).filter((x) => x.kind !== "extra")
+          .map((x) => x.detail).join("；");
         tr.innerHTML =
           `<td class="mono">CH${row.channel}</td><td></td><td class="mono"></td><td></td>` +
           `<td class="pwm-cell"><div class="pwm" data-ch="${row.channel}">` +
           `<div class="pwm-bar"><i></i></div><span class="pwm-val mono">—</span></div></td>`;
         tr.children[1].textContent = label;
-        tr.children[2].textContent = src;
-        tr.children[3].innerHTML = kbByChannel[row.channel] || "—";
+        if (extra) {
+          // Named extra key binding: joystick column stays empty, the key
+          // combo goes to the keyboard column.
+          tr.children[2].textContent = src || "—";
+          tr.children[3].textContent = extra.detail;
+        } else {
+          tr.children[2].textContent = src;
+          tr.children[3].innerHTML = kbByChannel[row.channel] || "—";
+        }
         tbody.appendChild(tr);
       }
     }
 
-    // mode table: prefer doc field, else derive from CH8 multi axis
+    // mode table: detent PWMs + keyboard keys; names live on the INAV side
     const modes = deriveModes(cfg);
     const mtbody = $("#mode-table tbody");
     mtbody.innerHTML = "";
@@ -402,10 +409,9 @@ async function loadConfig() {
       const tr = document.createElement("tr");
       tr.dataset.modeIdx = String(i + 1);
       const key = (kb.keys || {})[`mode_${i + 1}`];
-      tr.innerHTML = `<td>${i + 1}</td><td class="mono">${m.pwm}</td><td></td><td></td>`;
-      tr.children[2].textContent = m.name;
-      tr.children[3].innerHTML = key ? `<kbd class="key"></kbd>` : "—";
-      if (key) tr.children[3].firstChild.textContent = key;
+      tr.innerHTML = `<td>模式 ${i + 1}</td><td class="mono">${m.pwm}</td><td></td>`;
+      tr.children[2].innerHTML = key ? `<kbd class="key"></kbd>` : "—";
+      if (key) tr.children[2].firstChild.textContent = key;
       mtbody.appendChild(tr);
     });
 
@@ -478,14 +484,10 @@ function keysByChannel(keys) {
 }
 
 function deriveModes(cfg) {
-  const doc = cfg.mode_table;
-  if (doc && typeof doc === "object" && Object.keys(doc).length) {
-    return Object.entries(doc).map(([pwm, name]) => ({ pwm, name }));
-  }
-  const ch8 = (cfg.channels || []).find((c) => c.channel === 8);
-  // fall back to the standard six-mode table used by this project
-  const pwms = [1000, 1200, 1400, 1600, 1800, 2000];
-  return pwms.map((pwm, i) => ({ pwm, name: MODE_NAMES[i] || `MODE ${i + 1}` }));
+  // CH8 PWMs come from the configured knob/combine values; mode meaning is
+  // defined on the INAV side, so the table shows no preset names.
+  const pwms = (cfg.ch8 && cfg.ch8.values) || [1000, 1200, 1400, 1600, 1800, 2000];
+  return pwms.map((pwm) => ({ pwm }));
 }
 
 /* ---------------- logs ---------------- */
@@ -946,12 +948,34 @@ function renderCombine() {
     const tr = document.createElement("tr");
     const fields = [
       ["channel", numInput(item.channel ?? 8, 1, 16)],
-      ["a", numInput(item.a ?? 5, 1, 16)],
-      ["b", numInput(item.b ?? 6, 1, 16)],
       ["a_levels", numInput(item.a_levels ?? 3, 2, 6)],
       ["b_levels", numInput(item.b_levels ?? 2, 2, 6)],
     ];
-    fields.forEach(([, input]) => tr.appendChild(td(input)));
+    tr.appendChild(td(fields[0][1]));
+    // Direct-source combine (a_axis/b_button) shows its raw source as static
+    // text; the intermediate-channel form stays editable.
+    const aCell = document.createElement("td");
+    aCell.className = "mono";
+    if (item.a_axis != null) {
+      aCell.textContent = `axis ${item.a_axis}${item.a_reverse ? " · rev" : ""}`;
+    } else {
+      const aInput = numInput(item.a ?? 5, 1, 16);
+      aInput.addEventListener("input", () => { item.a = num(aInput.value, item.a); });
+      aCell.appendChild(aInput);
+    }
+    tr.appendChild(aCell);
+    const bCell = document.createElement("td");
+    bCell.className = "mono";
+    if (item.b_button != null) {
+      bCell.textContent = `button ${item.b_button}${item.b_inverted ? " · inv" : ""}`;
+    } else {
+      const bInput = numInput(item.b ?? 6, 1, 16);
+      bInput.addEventListener("input", () => { item.b = num(bInput.value, item.b); });
+      bCell.appendChild(bInput);
+    }
+    tr.appendChild(bCell);
+    tr.appendChild(td(fields[1][1]));
+    tr.appendChild(td(fields[2][1]));
     fields.forEach(([key, input]) => {
       input.addEventListener("input", () => { item[key] = num(input.value, item[key]); });
     });
@@ -1022,6 +1046,14 @@ function addKeyRow(action = "roll_left", key = "") {
   keyInput.value = key;
   keyInput.placeholder = "如 left / ctrl+a / shift";
 
+  tr.appendChild(td(actionInput));
+  tr.appendChild(td(makeKeyCell(keyInput)));
+  tr.appendChild(td(delButton(() => tr.remove())));
+  tbody.appendChild(tr);
+}
+
+// Text input + 「录」capture button for a key combo (shared by keys/extras).
+function makeKeyCell(keyInput) {
   const cap = document.createElement("button");
   cap.className = "btn btn-sm key-capture";
   cap.textContent = "录";
@@ -1037,6 +1069,7 @@ function addKeyRow(action = "roll_left", key = "") {
       cap.textContent = "录";
       if (e.key === "Escape") return;
       keyInput.value = eventToCombo(e);
+      keyInput.dispatchEvent(new Event("input"));
     };
     window.addEventListener("keydown", onKey, true);
   });
@@ -1046,11 +1079,41 @@ function addKeyRow(action = "roll_left", key = "") {
   keyCell.style.gap = "6px";
   keyCell.appendChild(keyInput);
   keyCell.appendChild(cap);
+  return keyCell;
+}
 
-  tr.appendChild(td(actionInput));
-  tr.appendChild(td(keyCell));
-  tr.appendChild(td(delButton(() => tr.remove())));
-  tbody.appendChild(tr);
+function renderExtras() {
+  const tbody = $("#ed-extras tbody");
+  tbody.innerHTML = "";
+  editorDraft.extras.forEach((item, idx) => {
+    const tr = document.createElement("tr");
+    const name = document.createElement("input");
+    name.type = "text";
+    name.value = item.name || "";
+    name.placeholder = "如 WP 模式";
+    name.addEventListener("input", () => { item.name = name.value.trim(); });
+    const keyInput = document.createElement("input");
+    keyInput.type = "text";
+    keyInput.value = item.key || "";
+    keyInput.placeholder = "如 p / ctrl+p";
+    keyInput.addEventListener("input", () => { item.key = keyInput.value.trim(); });
+    const fields = [
+      ["channel", numInput(item.channel ?? 6, 1, 16)],
+      ["low", numInput(item.low ?? 1000, 800, 2200)],
+      ["high", numInput(item.high ?? 2000, 800, 2200)],
+    ];
+    fields.forEach(([key, input]) => {
+      input.addEventListener("input", () => { item[key] = num(input.value, item[key]); });
+    });
+    const toggle = checkInput(item.toggle !== false);
+    toggle.addEventListener("change", () => { item.toggle = toggle.checked; });
+    tr.appendChild(td(name));
+    tr.appendChild(td(makeKeyCell(keyInput)));
+    fields.forEach(([, input]) => tr.appendChild(td(input)));
+    tr.appendChild(td(toggle));
+    tr.appendChild(td(delButton(() => { editorDraft.extras.splice(idx, 1); renderExtras(); })));
+    tbody.appendChild(tr);
+  });
 }
 
 const JSKEY_MAP = {
@@ -1101,6 +1164,7 @@ async function openEditor() {
   editorDraft.combine = editorDraft.combine || [];
   editorDraft.constants = editorDraft.constants || {};
   editorDraft.keyboard = editorDraft.keyboard || {};
+  editorDraft.extras = editorDraft.extras || [];
 
   $("#ed-host").value = editorDraft.host || "127.0.0.1";
   $("#ed-port").value = editorDraft.port || 5762;
@@ -1112,6 +1176,7 @@ async function openEditor() {
   renderCombine();
   renderConstants();
   renderKeys();
+  renderExtras();
   renderKbGlobals();
   $("#editor-overlay").classList.remove("hidden");
 }
@@ -1190,6 +1255,9 @@ $$("#editor-overlay [data-add]").forEach((btn) => {
       addConstantRow();
     } else if (what === "keys") {
       addKeyRow();
+    } else if (what === "extras") {
+      editorDraft.extras.push({ name: "", key: "", channel: 6, low: 1000, high: 2000, toggle: true });
+      renderExtras();
     }
   });
 });
@@ -1263,6 +1331,128 @@ function updateModeHighlight(channels) {
   });
 }
 
+/* ---------------- CH8 mode visualizer ----------------
+   knob: dot slides along a segmented track with the raw knob value;
+   mix:  dot glides over an a_levels x b_levels matrix (2-pos switch = rows,
+   SWA = columns). Raw inputs come from the bridge SHM; when they are
+   unavailable (keyboard input), fall back to the CH8 PWM detent. */
+let modeVizSig = null;
+
+function buildModeViz(ch8) {
+  const box = $("#mode-viz");
+  const sig = ch8 ? JSON.stringify(ch8) : "none";
+  if (sig === modeVizSig) return;
+  modeVizSig = sig;
+  box.innerHTML = "";
+  box._viz = null;
+  if (!ch8) return;
+  if (ch8.kind === "knob") {
+    const levels = ch8.levels || 6;
+    const el = document.createElement("div");
+    el.className = "viz-knob";
+    const track = document.createElement("div");
+    track.className = "viz-track";
+    for (let i = 0; i < levels; i++) {
+      const seg = document.createElement("div");
+      seg.className = "viz-seg";
+      seg.textContent = `模式 ${i + 1}`;
+      track.appendChild(seg);
+    }
+    const dot = document.createElement("i");
+    dot.className = "viz-dot";
+    track.appendChild(dot);
+    el.appendChild(track);
+    box.appendChild(el);
+    box._viz = { kind: "knob", levels, dot, segs: Array.from(track.querySelectorAll(".viz-seg")) };
+  } else if (ch8.kind === "mix") {
+    const a = ch8.a_levels || 3;
+    const b = ch8.b_levels || 2;
+    const el = document.createElement("div");
+    el.className = "viz-mix";
+    el.style.gridTemplateColumns = `repeat(${a}, 1fr)`;
+    const cells = [];
+    for (let row = 0; row < b; row++) {
+      for (let col = 0; col < a; col++) {
+        const cell = document.createElement("div");
+        cell.className = "viz-cell";
+        cell.textContent = `模式 ${row * a + col + 1}`;
+        el.appendChild(cell);
+        cells.push(cell);
+      }
+    }
+    const dot = document.createElement("i");
+    dot.className = "viz-dot";
+    el.appendChild(dot);
+    box.appendChild(el);
+    box._viz = { kind: "mix", a, b, dot, cells };
+  }
+}
+
+function pwmToModeIdx(channels, values) {
+  if (!channels || typeof channels[7] !== "number") return null;
+  let best = null, bestDist = Infinity;
+  (values || [1000, 1200, 1400, 1600, 1800, 2000]).forEach((v, i) => {
+    const d = Math.abs(channels[7] - v);
+    if (d < bestDist) { bestDist = d; best = i; }
+  });
+  return bestDist <= 120 ? best : null;
+}
+
+function updateModeViz(data) {
+  const box = $("#mode-viz");
+  if (!box) return;
+  const ch8 = data.ch8 || null;
+  buildModeViz(ch8);
+  const viz = box._viz;
+  if (!viz) return;
+  const live = !!(data.exists && data.age_ms < 1500 && data.sending);
+  box.classList.toggle("stale", !live);
+  const rawAxes = data.raw_axes || [];
+  const rawButtons = data.raw_buttons || [];
+  if (viz.kind === "knob") {
+    let v = null;
+    if (live && data.source !== "keyboard" &&
+        Number.isInteger(ch8.axis) && ch8.axis < rawAxes.length) {
+      v = rawAxes[ch8.axis];
+      if (ch8.reverse) v = -v;
+    }
+    let frac, idx;
+    if (v !== null) {
+      frac = Math.max(0, Math.min(1, (v + 1) / 2));
+      idx = Math.min(viz.levels - 1, Math.floor(frac * viz.levels));
+    } else {
+      idx = live ? pwmToModeIdx(data.channels, ch8.values) : null;
+      frac = idx === null ? null : (idx + 0.5) / viz.levels;
+    }
+    viz.dot.style.opacity = frac === null ? "0" : "1";
+    if (frac !== null) viz.dot.style.left = (frac * 100).toFixed(2) + "%";
+    viz.segs.forEach((s, i) => s.classList.toggle("active", i === idx));
+  } else {
+    let aLevel = null, bLevel = null;
+    if (live && data.source !== "keyboard" &&
+        Number.isInteger(ch8.swa_axis) && ch8.swa_axis < rawAxes.length &&
+        Number.isInteger(ch8.mix_button) && ch8.mix_button < rawButtons.length) {
+      let v = rawAxes[ch8.swa_axis];
+      if (ch8.swa_reverse) v = -v;
+      aLevel = Math.min(viz.a - 1, Math.max(0, Math.floor(((v + 1) / 2) * viz.a)));
+      bLevel = (!!rawButtons[ch8.mix_button]) !== !!ch8.mix_inverted ? 1 : 0;
+    } else {
+      const idx = live ? pwmToModeIdx(data.channels, ch8.values) : null;
+      if (idx !== null) {
+        aLevel = idx % viz.a;
+        bLevel = Math.floor(idx / viz.a);
+      }
+    }
+    const idx = aLevel === null ? null : bLevel * viz.a + aLevel;
+    viz.dot.style.opacity = idx === null ? "0" : "1";
+    if (idx !== null) {
+      viz.dot.style.left = (((aLevel + 0.5) / viz.a) * 100).toFixed(2) + "%";
+      viz.dot.style.top = (((bLevel + 0.5) / viz.b) * 100).toFixed(2) + "%";
+    }
+    viz.cells.forEach((c, i) => c.classList.toggle("active", i === idx));
+  }
+}
+
 /* ---------------- live channel values ---------------- */
 // Poll the state file published by hid2msp.py (--state-file) and update the
 // "实时值" column in the unified channel table. No UART involved.
@@ -1289,6 +1479,7 @@ async function refreshChannels() {
   }
   updateGimbals(live ? data.channels : null);
   updateModeHighlight(live ? data.channels : null);
+  updateModeViz(data);
   if (!cells.length) return;
   for (const el of cells) {
     const ch = Number(el.dataset.ch);
@@ -1338,7 +1529,8 @@ async function wizardOp(payload) {
 function wizardShow(el, visible) { el.classList.toggle("hidden", !visible); }
 
 async function wizardStart(kind) {
-  const r = await wizardOp({ op: "start", kind });
+  const ch8 = document.querySelector('input[name="wizard-ch8-mode"]:checked');
+  const r = await wizardOp({ op: "start", kind, ch8_mode: ch8 ? ch8.value : "knob" });
   if (r.rc !== 0) {
     toast(`向导启动失败：${r.output}`, true);
     $("#wizard-prompt").textContent = `启动失败：${r.output}`;
@@ -1388,6 +1580,8 @@ async function refreshWizard() {
     wizardShow($("#wizard-retry"), false);
     wizardShow($("#wizard-restart"), false);
     wizardShow($("#wizard-save"), false);
+    wizardShow($("#wizard-skip"), false);
+    wizardShow($("#wizard-ch8"), wizardTab === "joystick");
     return;
   }
   if (st.kind === "joystick") renderJoyWizard(st);
@@ -1395,7 +1589,10 @@ async function refreshWizard() {
 }
 
 function renderJoyWizard(st) {
-  $("#wizard-device").textContent = st.device ? `设备：${st.device}` : "";
+  const sm001 = st.device && st.device.includes("SM001");
+  $("#wizard-device").textContent = st.device
+    ? `设备：${st.device}${sm001 ? "（SM001 特别适配：SWA 三档可用）" : ""}`
+    : "";
   renderWizGimbals(st);
   const steps = $("#wizard-steps");
   if (!steps._bound) {
@@ -1450,6 +1647,14 @@ function renderJoyWizard(st) {
   wizardShow($("#wizard-retry"), st.phase === "failed");
   wizardShow($("#wizard-restart"), true);
   wizardShow($("#wizard-save"), !!st.can_save);
+  wizardShow($("#wizard-ch8"), true);
+  const ch8 = document.querySelector(`input[name="wizard-ch8-mode"][value="${st.ch8_mode}"]`);
+  if (ch8) ch8.checked = true;
+  wizardShow(
+    $("#wizard-skip"),
+    st.ch8_mode === "mix" && (st.step === "swc" || st.step === "swb")
+      && (st.phase === "prepare" || st.phase === "detect"),
+  );
 }
 
 /* wizard joystick gimbals: driven by the wizard's own raw axis telemetry,
@@ -1486,8 +1691,14 @@ function renderWizGimbals(st) {
   const pos = (key, invert, unipolar) => {
     const m = am[key];
     if (!m || typeof axes[m.axis] !== "number") return null;
-    const sign = m.reverse ? -1 : 1;
-    const v = axes[m.axis] * sign;
+    // Same two-sided center rescale as the bridge's axis_to_pwm, so the
+    // wizard gimbals sit at true center once a stick's neutral is known.
+    const c = typeof m.center === "number" ? m.center : 0;
+    const raw = axes[m.axis];
+    const span = raw >= c ? 1 - c : 1 + c;
+    let v = (raw - c) / Math.max(0.05, span);
+    v = Math.max(-1, Math.min(1, v));
+    if (m.reverse) v = -v;
     let pct = unipolar ? ((v + 1) / 2) * 100 : 50 + v * 50;
     pct = Math.max(0, Math.min(100, pct));
     return invert ? 100 - pct : pct;
@@ -1546,6 +1757,8 @@ function renderKbdWizard(st) {
   wizardShow($("#wizard-retry"), false);
   wizardShow($("#wizard-restart"), true);
   wizardShow($("#wizard-save"), !!st.can_save);
+  wizardShow($("#wizard-skip"), false);
+  wizardShow($("#wizard-ch8"), false);
 }
 
 $("#open-wizard").addEventListener("click", openWizard);
@@ -1553,12 +1766,19 @@ $("#wizard-cancel").addEventListener("click", () => closeWizard(true));
 $("#wizard-ready").addEventListener("click", () => wizardOp({ op: "ready" }));
 $("#wizard-retry").addEventListener("click", () => wizardOp({ op: "retry" }));
 $("#wizard-restart").addEventListener("click", () => wizardOp({ op: "restart" }));
+$("#wizard-skip").addEventListener("click", () => wizardOp({ op: "skip" }));
+$$('input[name="wizard-ch8-mode"]').forEach((radio) => {
+  radio.addEventListener("change", () => wizardStart("joystick"));
+});
 $("#wizard-start").addEventListener("click", () => wizardStart(wizardTab));
 $("#wizard-save").addEventListener("click", async () => {
   const btn = $("#wizard-save");
   btn.disabled = true;
+  btn.textContent = "保存中…（桥重启需几秒）";
+  toast("校验并保存中…", false, true);
   const result = await wizardOp({ op: "save" });
   btn.disabled = false;
+  btn.textContent = "校验并保存";
   if (result.rc === 0) {
     toast(result.output || "已保存");
     await closeWizard(false);

@@ -42,7 +42,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from sm001_hid import SM001Disconnected
 from keyboard_input import (
+    ExtraKeys,
     KeyboardConfig,
     KeyboardInput,
     monitor_keyboard,
@@ -129,6 +131,8 @@ class AxisMap:
     threshold: float = 0.0         # tri/binary switch center or threshold
     levels: int = 6                # multi: number of discrete positions
     values: List[int] = field(default_factory=list)  # multi: PWM values per position
+    center: float = 0.0            # measured raw resting value (calibration)
+    name: str = ""                 # optional display label (dashboard)
 
 
 @dataclass
@@ -138,6 +142,7 @@ class ButtonMap:
     low: int = PWM_MIN
     high: int = PWM_MAX
     toggle: bool = True
+    name: str = ""                 # optional display label (dashboard)
 
 
 @dataclass
@@ -153,13 +158,33 @@ class Button3Map:
 
 @dataclass
 class CombineMap:
-    """Derive a channel from two switch channels (e.g. 3-position SWA + 2-position SWC)."""
+    """Derive a channel from two switches (e.g. 3-position SWA + 2-position SWC).
+
+    Each side reads either an intermediate channel (a/b = channel number) or a
+    raw input directly (a_axis/b_button), the latter leaving no footprint on
+    other channels.
+    """
     channel: int
-    a: int
-    b: int
+    a: int = 0
+    b: int = 0
     a_levels: int = 3
     b_levels: int = 2
     values: List[int] = field(default_factory=lambda: [1000, 1200, 1400, 1600, 1800, 2000])
+    a_axis: Optional[int] = None
+    a_reverse: bool = False
+    b_button: Optional[int] = None
+    b_inverted: bool = False
+
+
+@dataclass
+class ExtraKeyMap:
+    """Named keyboard key bound to a spare channel; polled in every input mode."""
+    name: str
+    key: str
+    channel: int
+    low: int = PWM_MIN
+    high: int = PWM_MAX
+    toggle: bool = True
 
 
 @dataclass
@@ -173,6 +198,7 @@ class Config:
     combine: List[CombineMap] = field(default_factory=list)
     constants: Dict[int, int] = field(default_factory=dict)
     keyboard: KeyboardConfig = field(default_factory=KeyboardConfig)
+    extras: List[ExtraKeyMap] = field(default_factory=list)
 
 
 def default_config() -> Config:
@@ -200,6 +226,8 @@ def load_config(path: Optional[str]) -> Config:
         cfg.combine = [CombineMap(**item) for item in data["combine"]]
     if "constants" in data:
         cfg.constants = {int(k): int(v) for k, v in data["constants"].items()}
+    if "extras" in data:
+        cfg.extras = [ExtraKeyMap(**item) for item in data["extras"]]
     if "keyboard" in data:
         raw = data.get("keyboard") or {}
         if not isinstance(raw, dict):
@@ -240,6 +268,11 @@ def apply_expo(value: float, expo: float) -> float:
 
 
 def axis_to_pwm(raw: float, mapping: AxisMap) -> int:
+    if mapping.center:
+        # Two-sided rescale around the measured resting point so the stick
+        # center maps exactly to trim while the endpoints stay at PWM_MIN/MAX.
+        span = (1.0 - mapping.center) if raw >= mapping.center else (1.0 + mapping.center)
+        raw = (raw - mapping.center) / max(0.05, span)
     value = -raw if mapping.reverse else raw
     value = max(-1.0, min(1.0, value))
     if mapping.kind == "unipolar":
@@ -270,6 +303,25 @@ def axis_to_pwm(raw: float, mapping: AxisMap) -> int:
 # ---------------------------------------------------------------------------
 class GamepadDisconnected(RuntimeError):
     """Raised when pygame/SDL reports that the active joystick is gone."""
+
+
+def open_hid_device():
+    """Open the RC input device: SDL gamepad first, SM001 native fallback.
+
+    The FlySky SM001 in PhoenixRC mode uses a vendor HID page that SDL
+    cannot see; it is served by the raw-report backend in sm001_hid.
+    Returns a duck-typed Gamepad (name/num_axes/num_buttons/poll/close).
+    """
+    try:
+        return Gamepad()
+    except Exception as sdl_error:
+        try:
+            from sm001_hid import SM001Phoenix
+            return SM001Phoenix()
+        except ImportError:
+            raise sdl_error
+        except Exception as sm_error:
+            raise RuntimeError(f"{sdl_error}; SM001 native: {sm_error}")
 
 
 class Gamepad:
@@ -394,11 +446,24 @@ def build_channels(cfg: Config, axes: Sequence[float], buttons: Sequence[int],
         down = 0 <= mapping.down < len(buttons) and bool(buttons[mapping.down])
         channels[mapping.channel - 1] = mapping.high if up else (mapping.low if down else mapping.mid)
     for mapping in cfg.combine:
-        a_value = channels[mapping.a - 1]
-        b_value = channels[mapping.b - 1]
-        a_level = pwm_to_level(a_value, mapping.a_levels)
-        b_level = pwm_to_level(b_value, mapping.b_levels)
-        index = a_level * mapping.b_levels + b_level
+        if mapping.a_axis is not None:
+            if mapping.a_axis >= len(axes):
+                continue
+            raw = -axes[mapping.a_axis] if mapping.a_reverse else axes[mapping.a_axis]
+            a_level = min(mapping.a_levels - 1,
+                          max(0, int((raw + 1.0) / (2.0 / mapping.a_levels))))
+        else:
+            a_level = pwm_to_level(channels[mapping.a - 1], mapping.a_levels)
+        if mapping.b_button is not None:
+            if mapping.b_button >= len(buttons):
+                continue
+            b_level = int(bool(buttons[mapping.b_button]) != mapping.b_inverted)
+        else:
+            b_level = pwm_to_level(channels[mapping.b - 1], mapping.b_levels)
+        # b is the coarse digit: with a=SWA(3) x b=2-pos the values index
+        # runs SWA-through-its-detents first, so SWA sweeps modes 1-2-3 with
+        # the 2-pos switch low and 4-5-6 with it high.
+        index = b_level * mapping.a_levels + a_level
         if 0 <= index < len(mapping.values):
             channels[mapping.channel - 1] = mapping.values[index]
     for channel, value in cfg.constants.items():
@@ -557,7 +622,7 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool,
         source = cfg.keyboard.source if cfg.keyboard.enabled else "hid"
         if source == "auto":
             try:
-                gamepad = Gamepad()
+                gamepad = open_hid_device()
                 print(f"gamepad: {gamepad.name}  axes={gamepad.num_axes} buttons={gamepad.num_buttons}")
             except Exception as gamepad_error:
                 gamepad = None
@@ -582,7 +647,7 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool,
                 return 2
         elif source == "hid":
             try:
-                gamepad = Gamepad()
+                gamepad = open_hid_device()
                 print(f"gamepad: {gamepad.name}  axes={gamepad.num_axes} buttons={gamepad.num_buttons}")
             except Exception as exc:
                 print(
@@ -610,6 +675,29 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool,
     mode = "auto" if test else source
     cmd_path = Path(command_file) if command_file else None
 
+    # Named extra keys (e.g. 'p' -> "WP 模式" on CH6) overlay spare channels
+    # in every input mode, joystick included.
+    extra_keys: Optional[ExtraKeys] = None
+    if cfg.extras and cfg.keyboard.enabled and not test:
+        try:
+            extra_keys = ExtraKeys(
+                [
+                    {
+                        "name": e.name, "key": e.key, "channel": e.channel,
+                        "low": e.low, "high": e.high, "toggle": e.toggle,
+                    }
+                    for e in cfg.extras
+                ],
+                foreground_only=cfg.keyboard.foreground_only,
+                window_process=cfg.keyboard.window_process,
+            )
+            print(
+                "extra keys: " + ", ".join(f"{e.name} ({e.key}->CH{e.channel})" for e in cfg.extras),
+                flush=True,
+            )
+        except Exception as exc:
+            print(f"extra keys error: {exc}", file=sys.stderr, flush=True)
+
     period = 1.0 / max(1.0, cfg.rate_hz)
     toggles: Dict[int, bool] = {}
     previous_buttons: Dict[int, bool] = {}
@@ -635,9 +723,9 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool,
         writer.update(channels, active_source, device, sending, cfg.rate_hz,
                       input_mode=mode, force=force, raw=raw)
 
-    def try_gamepad() -> Optional[Gamepad]:
+    def try_gamepad():
         try:
-            return Gamepad()
+            return open_hid_device()
         except Exception:
             return None
 
@@ -722,7 +810,7 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool,
             elif gamepad is not None:
                 try:
                     axes, buttons = gamepad.poll()
-                except GamepadDisconnected as exc:
+                except (GamepadDisconnected, SM001Disconnected) as exc:
                     print(f"gamepad disconnected: {exc}", file=sys.stderr, flush=True)
                     gamepad.close()
                     gamepad = None
@@ -770,6 +858,8 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool,
                 time.sleep(0.2)
                 continue
 
+            if extra_keys is not None:
+                extra_keys.apply(channels)
             last_channels = channels
             publish(channels, True,
                     raw=(axes, buttons) if gamepad is not None else None)

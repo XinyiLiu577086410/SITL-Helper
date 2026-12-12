@@ -607,6 +607,74 @@ class KeyboardInput:
         return
 
 
+class ExtraKeys:
+    """Named keyboard bindings overlaid on spare channels.
+
+    Unlike ``KeyboardInput`` (a full input source), these keys are polled in
+    every input mode — e.g. a 'p' key named "WP 模式" on CH6 while the
+    joystick flies the rest.  Each item is a mapping with ``name``, ``key``
+    (combo spec), ``channel``, ``low``, ``high`` and ``toggle``.
+    """
+
+    FOREGROUND_RECHECK_SECONDS = 0.5
+
+    def __init__(self, items, foreground_only: bool = True,
+                 window_process: str = "X-Plane.exe") -> None:
+        self.items = []
+        for item in items:
+            try:
+                combo = resolve_combo(str(item["key"]))
+            except (KeyError, ValueError) as exc:
+                raise RuntimeError(f"extras {item.get('name')!r}: {exc}") from exc
+            self.items.append((item, combo))
+        self.foreground_only = foreground_only
+        self.window_process = window_process
+        self.toggles: Dict[int, bool] = {}
+        self.previous: Dict[int, bool] = {}
+        self._foreground_ok: Optional[bool] = None
+        self._foreground_checked_at = 0.0
+        if self.items and not input_available():
+            raise RuntimeError(
+                "GetAsyncKeyState is unavailable; extra keys cannot be read "
+                "from this session"
+            )
+
+    def _is_active(self) -> bool:
+        if not self.foreground_only:
+            return True
+        now = time.monotonic()
+        if (
+            self._foreground_ok is None
+            or now - self._foreground_checked_at >= self.FOREGROUND_RECHECK_SECONDS
+        ):
+            self._foreground_ok = is_foreground_process(self.window_process)
+            self._foreground_checked_at = now
+        return bool(self._foreground_ok)
+
+    def apply(self, channels: List[int]) -> None:
+        """Overlay extra-key channels onto a freshly built frame."""
+        if not self.items:
+            return
+        pressed_now = [combo.is_down() for _item, combo in self.items]
+        active = self._is_active()
+        for index, (item, _combo) in enumerate(self.items):
+            channel = int(item["channel"])
+            if not 1 <= channel <= len(channels):
+                continue
+            low = int(item.get("low", PWM_MIN))
+            high = int(item.get("high", PWM_MAX))
+            if item.get("toggle", True):
+                if active and pressed_now[index] and not self.previous.get(index, False):
+                    self.toggles[index] = not self.toggles.get(index, False)
+                channels[channel - 1] = high if self.toggles.get(index, False) else low
+            else:
+                # Momentary: drop to low while the foreground window is gone,
+                # so a key held across a focus change cannot stick high.
+                on = active and pressed_now[index]
+                channels[channel - 1] = high if on else low
+        self.previous = {index: down for index, down in enumerate(pressed_now)}
+
+
 def monitor_keyboard(config: KeyboardConfig) -> int:
     """Print live keyboard-derived channels until Ctrl-C."""
     try:

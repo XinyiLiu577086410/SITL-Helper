@@ -18,8 +18,9 @@
 | 路径 | 内容 |
 |---|---|
 | `sitlctl.py` / `sitlctl.cmd` | 主 CLI（~2700 行）。`hidctl.cmd` 是兼容壳，勿删 |
-| `scripts/hid2msp.py` | 桥本体：输入源三模式（auto/hid/keyboard）、通道合成、StateWriter |
-| `scripts/keyboard_input.py` | Win32 全局键盘捕获，组合键、前台窗口限制 |
+| `scripts/hid2msp.py` | 桥本体：输入源三模式（auto/hid/keyboard）、通道合成、StateWriter。开设备走 `open_hid_device()`：SDL 失败自动回退 SM001 原生后端 |
+| `scripts/sm001_hid.py` | 富斯 SM001 特别适配：PhoenixRC 模式（VID_1781&PID_0898，厂商页 SDL 不可见）ctypes 直读 9 字节报告。byte8 是 SWB/SWC **逐帧交错**（奇偶相位每次连接任意，按 A/B 两路解复用+持帧确认抗丢帧，不区分物理 SWB/SWC）；专用后台线程阻塞 ReadFile（设备 90Hz > 桥 50Hz，轮询会丢帧导致两路身份互换）。8 轴 + 4 合成按钮（A/B/SWA上/SWA下）。SWA 三档只有此模式可用；XTR/G3/APD 模式固件把 SWA 量化成 1bit |
+| `scripts/keyboard_input.py` | Win32 全局键盘捕获，组合键、前台窗口限制；`ExtraKeys`=附加命名绑定（键盘键→空闲通道，手柄飞行时也生效） |
 | `scripts/logpump.py` | 进程托管泵：时间戳日志、退出码、pidfile（内部组件） |
 | `dashboard/server.py` + `static/` | 看板。API 全部以 `/api/` 开头；无框架无依赖 |
 | `dashboard/wizard.py` | 看板内设置向导（手柄状态机读共享内存原始轴，不在看板进程开 SDL；键盘捕获用 Win32） |
@@ -55,6 +56,8 @@ sitlctl.cmd kill-strays                              REM 杀掉未托管的 inav
 8. **7100 端口双绑定**：Kimi 预览托管可能自己也起 `server.py`（`SO_REUSEADDR` 允许多个 LISTENING），页面行为怪异时先 `netstat -ano | findstr :7100` 查有几个监听 pid、各是什么时候的代码。
 9. **pidfile 防伪**：`run/<component>.pid` 第二行是进程创建时间戳，识别进程前必须比对（pid 复用误杀过一次）。
 10. 看板服务器若是开发中临时起的，交付前确认归属：用户在用时保持运行并说明；否则停掉（Kimi 托管预览的生命周期由客户端负责）。
+11. **CH8 六段模式有两种来源**（向导里二选一）：VRA 旋钮（axis kind=multi 6 档），或 SWA 三档 × 两档开关混控。混控的 combine 直读原始输入（`combine{channel:8, a_axis:5, b_button:1, a_levels:3, b_levels:2}`），不占用中间通道（2026-12-12 起；旧的 `a:7, b:9` 中间通道形式仍兼容）。索引是 b 粗位：SWA 扫 1-2-3（两档低）/ 4-5-6（两档高）。模式 1-6 的含义只由 INAV 配置决定，面板/向导一律不显示预设模式名。
+12. **附加绑定（extras）**：`config.extras[] = {name, key, channel, low, high, toggle}`，键盘键→任意空闲通道，手柄/键盘输入源下都生效（`ExtraKeys.apply` 在帧合成后叠加）；通道所有权唯一（与 axes/buttons/combine/constants 冲突时 config check 报错）。手柄侧命名用 axes[]/buttons[] 的可选 `name` 字段（仅显示）。通道表/模式卡的数据来自 `/api/config`（含 `ch8` 描述）与 `/api/channels`（SHM raw_axes/raw_buttons）。
 
 ## 6. 运行模型（稳态全飞）
 

@@ -45,12 +45,16 @@ def _read_raw() -> dict | None:
     return data
 
 SETUP_WAIT_SECONDS = 10.0
-SETUP_HOLD_SECONDS = 1.0
+SETUP_HOLD_SECONDS = 3.0
 SETUP_MODE_HOLD_SECONDS = 3.0
 SETUP_AXIS_THRESHOLD = 0.7
 SETUP_KNOB_THRESHOLD = 0.8
 RELEASE_DELTA = 0.25
 RELEASE_WAIT_SECONDS = 5.0
+NEUTRAL_SETTLE_SECONDS = 3.0
+SWA_MID_MAX = 0.45
+SWA_MID_HOLD_SECONDS = 1.0
+TELEMETRY_FLOOR = 0.15
 
 # (step id, label, channel, kind, first direction, second direction, throttle)
 STICK_SPECS = [
@@ -63,10 +67,18 @@ STICK_SPECS = [
 JOY_STEP_TITLES = {
     "center": "摇杆回中",
     "knob": "模式旋钮",
+    "swa": "三档开关 SWA",
+    "mixsw": "混控两档开关",
     "swc": "CH6 NAV WP 开关",
     "swb": "CH5 解锁 ARM 开关",
     "done": "完成",
 }
+
+# Steps whose result feeds used_axes (axis-conflict checks).
+_AXIS_RESULT_LABELS = {"knob": "模式旋钮", "swa": "三档开关 SWA"}
+# Button-detect steps and their display labels (collision checks).
+_BUTTON_STEP_LABELS = {"mixsw": "混控两档开关", "swc": "NAV WP", "swb": "ARM"}
+PREPARE_STEPS = ("knob", "swa", "mixsw", "swc", "swb")
 
 KEY_ACTION_LABELS = {
     "roll_left": "横滚 左", "roll_right": "横滚 右",
@@ -74,9 +86,8 @@ KEY_ACTION_LABELS = {
     "yaw_left": "偏航 左", "yaw_right": "偏航 右",
     "throttle_up": "油门 增加", "throttle_down": "油门 减少",
     "arm": "解锁 / 上锁", "nav_wp": "NAV WP 开关",
-    "mode_1": "模式 1 ANGLE", "mode_2": "模式 2 HORIZON",
-    "mode_3": "模式 3 MANUAL", "mode_4": "模式 4 CRUISE",
-    "mode_5": "模式 5 POSHOLD", "mode_6": "模式 6 RTH",
+    "mode_1": "模式 1", "mode_2": "模式 2", "mode_3": "模式 3",
+    "mode_4": "模式 4", "mode_5": "模式 5", "mode_6": "模式 6",
 }
 
 
@@ -126,8 +137,9 @@ class _AxisHoldDetector:
 class JoystickWizard:
     kind = "joystick"
 
-    def __init__(self):
+    def __init__(self, ch8_mode: str = "knob"):
         self.error = ""
+        self.ch8_mode = "mix" if ch8_mode == "mix" else "knob"
         frame = _read_raw()
         if frame is None:
             self.ok = False
@@ -147,7 +159,10 @@ class JoystickWizard:
         self.steps = ["center"]
         for spec_id, label, *_rest in STICK_SPECS:
             self.steps.append(spec_id)
-        self.steps += ["knob", "swc", "swb", "done"]
+        if self.ch8_mode == "mix":
+            self.steps += ["swa", "mixsw", "swc", "swb", "done"]
+        else:
+            self.steps += ["knob", "swc", "swb", "done"]
         self.step_index = 0
         self.phase = "prepare"  # prepare | detect | release | done | failed
         self.direction = 0  # 0 = first, 1 = second (stick steps)
@@ -160,6 +175,11 @@ class JoystickWizard:
         self.detector: _AxisHoldDetector | None = None
         self.multi_warn = ""
         self.release_until = 0.0
+        self._settle_start: float | None = None
+        self._settle_samples: list[float] = []
+        self._pending_neutral: float | None = None
+        self._swa_mid_start: float | None = None
+        self._swa_mid_until = 0.0
         self.telemetry = {"axis": None, "delta": 0.0, "buttons": [], "axes": []}
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
@@ -188,6 +208,15 @@ class JoystickWizard:
             ):
                 self._retry_step_locked()
                 return True, ""
+            if (
+                action == "skip"
+                and self.ch8_mode == "mix"
+                and self.steps[self.step_index] in ("swc", "swb")
+                and self.phase in ("prepare", "detect")
+            ):
+                self.results[self.steps[self.step_index]] = None
+                self._advance_locked()
+                return True, ""
         return False, "当前状态不接受该操作"
 
     def _goto_locked(self, index: int) -> None:
@@ -198,18 +227,22 @@ class JoystickWizard:
         for spec_id, label, *_rest in STICK_SPECS:
             if spec_id in self.results:
                 self.used_axes[self.results[spec_id]["axis"]] = label
-        if "knob" in self.results:
-            self.used_axes[self.results["knob"]["axis"]] = "模式旋钮"
+        for sid, label in _AXIS_RESULT_LABELS.items():
+            if self.results.get(sid):
+                self.used_axes[self.results[sid]["axis"]] = label
         self.step_index = index
         self.direction = 0
         self.pair = []
         self.attempts = 0
+        self._settle_start = None
+        self._settle_samples = []
+        self._pending_neutral = None
         step = self.steps[index]
         if step == "center":
             self.phase = "prepare"
             self.message = "把所有摇杆回中，然后点击「准备好了」"
             self.detector = None
-        elif step in ("knob", "swc", "swb"):
+        elif step in PREPARE_STEPS:
             self._enter_prepare_locked()
         else:
             self._enter_detect_locked()
@@ -220,8 +253,10 @@ class JoystickWizard:
         if step == "center":
             self.phase = "prepare"
             self.message = "把所有摇杆回中，然后点击「准备好了」"
-        elif step in ("knob", "swc", "swb"):
-            self.used_axes.pop("模式旋钮", None)
+        elif step in PREPARE_STEPS:
+            for sid, label in _AXIS_RESULT_LABELS.items():
+                if sid == step:
+                    self.used_axes = {a: l for a, l in self.used_axes.items() if l != label}
             self.results.pop(step, None)
             self.direction = 0
             self._enter_prepare_locked()
@@ -241,12 +276,18 @@ class JoystickWizard:
     def _enter_prepare_locked(self) -> None:
         step = self.steps[self.step_index]
         self.phase = "prepare"
+        skippable = self.ch8_mode == "mix" and step in ("swc", "swb")
+        suffix = "；不分配就点「跳过本步」" if skippable else ""
         if step == "knob":
             self.message = "把模式旋钮转到最低档（第 1 档），然后点击「准备好了」"
+        elif step == "swa":
+            self.message = "把三档开关 SWA 拨到最低档（下），然后点击「准备好了」"
+        elif step == "mixsw":
+            self.message = "把参与混控的两档开关拨到「LOW/关」，然后点击「准备好了」"
         elif step == "swc":
-            self.message = "把 NAV WP 开关拨到「LOW/关」，然后点击「准备好了」"
+            self.message = f"把 NAV WP 开关拨到「LOW/关」，然后点击「准备好了」{suffix}"
         elif step == "swb":
-            self.message = "把 ARM 开关拨到「上锁/未解锁」，然后点击「准备好了」"
+            self.message = f"把 ARM 开关拨到「上锁/未解锁」，然后点击「准备好了」{suffix}"
 
     def _enter_detect_locked(self) -> None:
         step = self.steps[self.step_index]
@@ -257,7 +298,7 @@ class JoystickWizard:
             self.center_axes = list(self._axes)
             self._advance_locked()
             return
-        if step == "knob":
+        if step in ("knob", "swa"):
             self.phase = "detect"
             self.detector = _AxisHoldDetector(
                 self.baseline_axes,
@@ -265,12 +306,15 @@ class JoystickWizard:
                 SETUP_MODE_HOLD_SECONDS,
                 exclude=frozenset(self.used_axes),
             )
-            self.message = f"现在把旋钮转到最高档（第 6 档），保持约 {SETUP_MODE_HOLD_SECONDS:.0f} 秒"
+            if step == "knob":
+                self.message = f"现在把旋钮转到最高档（第 6 档），保持约 {SETUP_MODE_HOLD_SECONDS:.0f} 秒"
+            else:
+                self.message = f"现在把 SWA 拨到最高档（上），保持约 {SETUP_MODE_HOLD_SECONDS:.0f} 秒"
             return
-        if step in ("swc", "swb"):
+        if step in ("mixsw", "swc", "swb"):
             self.phase = "detect"
             self.detector = None
-            high = "HIGH/开" if step == "swc" else "解锁"
+            high = {"mixsw": "HIGH/开", "swc": "HIGH/开", "swb": "解锁"}[step]
             self.message = f"现在把开关拨到「{high}」位置"
             return
         spec = self._current_spec()
@@ -281,32 +325,41 @@ class JoystickWizard:
             self.baseline_axes, SETUP_AXIS_THRESHOLD, SETUP_HOLD_SECONDS
         )
         verb = "把油门推到" if throttle else "把摇杆向"
-        self.message = f"{label}：{verb}「{direction}」{'位置' if throttle else '打到最大'}，保持约 1 秒"
+        self.message = (
+            f"{label}：{verb}「{direction}」{'位置' if throttle else '打到最大'}，"
+            f"保持约 {SETUP_HOLD_SECONDS:.0f} 秒"
+        )
 
     def _advance_locked(self) -> None:
         self.step_index += 1
         self.direction = 0
         self.pair = []
         self.attempts = 0
+        self._settle_start = None
+        self._settle_samples = []
+        self._pending_neutral = None
         step = self.steps[self.step_index]
         if step == "done":
             self.phase = "done"
             self.message = "全部采集完成，核对结果后点击「校验并保存」"
             self.detector = None
-        elif step in ("knob", "swc", "swb"):
+        elif step in PREPARE_STEPS:
             self._enter_prepare_locked()
         else:
             self._enter_detect_locked()
 
     def _fail_attempt_locked(self, reason: str) -> None:
         self.attempts += 1
+        self._settle_start = None
+        self._settle_samples = []
+        self._pending_neutral = None
         if self.attempts >= 3:
             self.phase = "failed"
             self.message = f"{reason}（连续 3 次失败；点击「重试本步」再来）"
         else:
             self.message = f"{reason}（第 {self.attempts}/3 次失败，自动重来）"
             step = self.steps[self.step_index]
-            if step in ("swc", "swb", "knob"):
+            if step in PREPARE_STEPS:
                 self._enter_prepare_locked()
             else:
                 self.pair = []
@@ -349,6 +402,11 @@ class JoystickWizard:
             axis = max(range(len(deltas)), key=lambda i: abs(deltas[i]))
             self.telemetry["axis"] = axis
             self.telemetry["delta"] = round(deltas[axis], 3)
+        # Idle sticks jitter a few counts around center and would otherwise
+        # make the "strongest axis" meter flicker between axes for no reason.
+        if abs(self.telemetry["delta"]) < TELEMETRY_FLOOR:
+            self.telemetry["axis"] = None
+            self.telemetry["delta"] = 0.0
         self.telemetry["buttons"] = [
             i for i, b in enumerate(buttons)
             if i < len(self.baseline_buttons) and bool(b) != self.baseline_buttons[i]
@@ -361,43 +419,103 @@ class JoystickWizard:
             )
             if released:
                 if self.direction == 0:
-                    self.direction = 1
-                    self._enter_detect_locked()
+                    # Neutral capture: hold still for a short settle window,
+                    # then use the average as this stick's center point.
+                    now = time.monotonic()
+                    if self._settle_start is None:
+                        self._settle_start = now
+                        self._settle_samples = []
+                    if self.pair:
+                        self._settle_samples.append(axes[self.pair[0][0]])
+                    self.message = (
+                        f"已回中，保持不动，正在采集中立点…"
+                        f"（约 {NEUTRAL_SETTLE_SECONDS:.0f} 秒）"
+                    )
+                    if now - self._settle_start >= NEUTRAL_SETTLE_SECONDS:
+                        if self._settle_samples:
+                            self._pending_neutral = (
+                                sum(self._settle_samples) / len(self._settle_samples)
+                            )
+                        self._settle_start = None
+                        self._settle_samples = []
+                        self.direction = 1
+                        self._enter_detect_locked()
                 else:
                     self._advance_locked()
-            elif time.monotonic() > self.release_until:
-                if self.direction == 0:
-                    self._fail_attempt_locked("没有松开摇杆")
-                else:
-                    self._advance_locked()  # slow release; proceed anyway
+            else:
+                self._settle_start = None
+                self._settle_samples = []
+                if time.monotonic() > self.release_until:
+                    if self.direction == 0:
+                        self._fail_attempt_locked("没有松开摇杆")
+                    else:
+                        self._advance_locked()  # slow release; proceed anyway
+            return
+        if self.phase == "detect_mid":
+            # SWA mid-position verification (mix mode): the axis was found by
+            # the down->up sweep; now the user must show a stable middle
+            # detent so a missing middle position cannot pass silently.
+            result = self.results.get("swa")
+            if result is None:
+                self._enter_detect_locked()
+                return
+            axis = result["axis"]
+            value = axes[axis] if axis < len(axes) else 1.0
+            self.telemetry["axis"] = axis
+            self.telemetry["delta"] = round(value, 3)
+            now = time.monotonic()
+            if abs(value) < SWA_MID_MAX:
+                if self._swa_mid_start is None:
+                    self._swa_mid_start = now
+                elif now - self._swa_mid_start >= SWA_MID_HOLD_SECONDS:
+                    self._swa_mid_start = None
+                    self._advance_locked()
+            else:
+                self._swa_mid_start = None
+            if self.phase == "detect_mid" and now > self._swa_mid_until:
+                self._swa_mid_start = None
+                self._fail_attempt_locked("没有检测到稳定的中档位置")
             return
         if self.phase != "detect":
             return
 
         step = self.steps[self.step_index]
-        if step == "knob":
+        if step in ("knob", "swa"):
             if self.detector is None:
                 self._enter_detect_locked()
                 return
             found = self.detector.update(axes)
             if found:
                 axis, delta = found
-                self.used_axes[axis] = "模式旋钮"
-                self.results["knob"] = {"axis": axis, "reverse": delta < 0}
-                self._advance_locked()
+                label = _AXIS_RESULT_LABELS[step]
+                self.used_axes[axis] = label
+                self.results[step] = {"axis": axis, "reverse": delta < 0}
+                if step == "swa" and self.ch8_mode == "mix":
+                    self.phase = "detect_mid"
+                    self.detector = None
+                    self._swa_mid_start = None
+                    self._swa_mid_until = time.monotonic() + SETUP_WAIT_SECONDS
+                    self.message = "已识别 SWA 轴。现在把 SWA 拨到中档，保持约 1 秒"
+                else:
+                    self._advance_locked()
             elif self.detector.expired:
                 self._fail_attempt_locked("没有检测到最低档到最高档的移动")
             return
-        if step in ("swc", "swb"):
+        if step in _BUTTON_STEP_LABELS:
             changed = [
                 i for i, b in enumerate(buttons)
                 if i < len(self.baseline_buttons) and bool(b) != self.baseline_buttons[i]
             ]
             if len(changed) == 1:
                 button = changed[0]
-                if step == "swb" and self.results.get("swc", {}).get("button") == button:
+                owner = next(
+                    (_BUTTON_STEP_LABELS[s] for s in _BUTTON_STEP_LABELS
+                     if s != step and (self.results.get(s) or {}).get("button") == button),
+                    None,
+                )
+                if owner is not None:
                     self._fail_attempt_locked(
-                        f"ARM 与 NAV WP 撞在同一个 button {button}，请换一个开关"
+                        f"{_BUTTON_STEP_LABELS[step]} 与 {owner} 撞在同一个 button {button}，请换一个开关"
                     )
                     return
                 inverted = not bool(buttons[button])
@@ -422,7 +540,10 @@ class JoystickWizard:
         if self.direction == 0:
             self.phase = "release"
             self.release_until = time.monotonic() + RELEASE_WAIT_SECONDS
-            self.message = "已检测到！请松开摇杆回中…"
+            self.message = (
+                f"已检测到！请松开摇杆回中，保持不动 "
+                f"{NEUTRAL_SETTLE_SECONDS:.0f} 秒采集中立点…"
+            )
             return
         axis1, delta1 = self.pair[0]
         spec = self._current_spec()
@@ -443,6 +564,9 @@ class JoystickWizard:
             "kind": kind,
             "reverse": delta1 > 0,  # first direction is the low-PWM end
         }
+        if self._pending_neutral is not None:
+            self.results[step]["neutral"] = self._pending_neutral
+            self._pending_neutral = None
         self.direction = 1
         self.phase = "release"
         self.release_until = time.monotonic() + RELEASE_WAIT_SECONDS
@@ -472,7 +596,10 @@ class JoystickWizard:
                 direction = first if self.direction == 0 else second
                 verb = "把油门推到" if throttle else "把摇杆向"
                 suffix = "位置" if throttle else "打到最大"
-                prompt = f"{label}：{verb}「{direction}」{suffix}，保持约 1 秒"
+                prompt = (
+                    f"{label}：{verb}「{direction}」{suffix}，"
+                    f"保持约 {SETUP_HOLD_SECONDS:.0f} 秒"
+                )
             result_rows = []
             for spec_id, label, channel, kind, _f, _s, _t in STICK_SPECS:
                 r = self.results.get(spec_id)
@@ -484,21 +611,34 @@ class JoystickWizard:
             for spec_id, _label, _ch, kind, _f, _s, _t in STICK_SPECS:
                 r = self.results.get(spec_id)
                 if r:
+                    center = r.get("neutral")
+                    if center is None and r["axis"] < len(self.center_axes):
+                        center = self.center_axes[r["axis"]]
                     axis_map[spec_id] = {
                         "axis": r["axis"],
                         "reverse": r["reverse"],
                         "unipolar": kind == "unipolar",
+                        "center": center or 0.0,
                     }
-            if "knob" in self.results:
+            if self.results.get("knob"):
                 r = self.results["knob"]
                 result_rows.append(f"CH8 模式旋钮：axis {r['axis']}（6 档，{'反向' if r['reverse'] else '正向'}）")
-            if "swc" in self.results:
-                result_rows.append(f"CH6 NAV WP：button {self.results['swc']['button']}")
-            if "swb" in self.results:
-                result_rows.append(f"CH5 ARM：button {self.results['swb']['button']}")
+            if self.results.get("swa"):
+                r = self.results["swa"]
+                result_rows.append(f"CH8 混控 SWA：axis {r['axis']}（3 档 x 两档，{'反向' if r['reverse'] else '正向'}）")
+            if self.results.get("mixsw"):
+                result_rows.append(f"CH8 混控两档开关：button {self.results['mixsw']['button']}")
+            for sid, label in (("swc", "CH6 NAV WP"), ("swb", "CH5 ARM")):
+                if sid in self.results:
+                    r = self.results[sid]
+                    if r is None:
+                        result_rows.append(f"{label}：跳过（停靠 1000）")
+                    else:
+                        result_rows.append(f"{label}：button {r['button']}")
             return {
                 "kind": self.kind,
                 "device": self.device_name,
+                "ch8_mode": self.ch8_mode,
                 "steps": steps_view,
                 "step": step,
                 "phase": self.phase,
@@ -520,14 +660,44 @@ class JoystickWizard:
                 (r["channel"], r["axis"], r["kind"], r["reverse"])
                 for r in (self.results[s[0]] for s in STICK_SPECS)
             ]
-            knob = (self.results["knob"]["axis"], self.results["knob"]["reverse"])
-            swc = (self.results["swc"]["button"], self.results["swc"]["inverted"])
-            swb = (self.results["swb"]["button"], self.results["swb"]["inverted"])
+
+            def _switch(sid):
+                r = self.results.get(sid)
+                return (r["button"], r["inverted"]) if r else None
+
+            swc = _switch("swc")
+            swb = _switch("swb")
+            knob = None
+            mix = None
+            if self.ch8_mode == "mix":
+                swa = self.results["swa"]
+                mixsw = self.results["mixsw"]
+                mix = (swa["axis"], swa["reverse"],
+                       (mixsw["button"], mixsw["inverted"]))
+            else:
+                knob = (self.results["knob"]["axis"], self.results["knob"]["reverse"])
+            centers = {}
+            for _sid, _label, _ch, _kind, _f, _s, _t in STICK_SPECS:
+                r = self.results.get(_sid)
+                if not r:
+                    continue
+                # Prefer the per-stick neutral captured between the two
+                # direction captures; fall back to the global center step.
+                resting = r.get("neutral")
+                if resting is None and r["axis"] < len(self.center_axes):
+                    resting = self.center_axes[r["axis"]]
+                # A non-centering stick (e.g. SM001 throttle) reads far from
+                # zero at rest; calibrating that would blow up the two-sided
+                # rescale, so only plausible centers count.
+                if resting is not None and abs(resting) <= 0.3:
+                    centers[r["axis"]] = resting
             try:
                 data = json.loads(sitlctl.HID_CONFIG.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 data = {}
-            data = sitlctl.build_joystick_config(data, self.device_name, detected, knob, swc, swb)
+            data = sitlctl.build_joystick_config(
+                data, self.device_name, detected, knob, swc, swb, mix=mix,
+                centers=centers)
             return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
@@ -670,14 +840,14 @@ _session_lock = threading.Lock()
 _session: JoystickWizard | KeyboardWizard | None = None
 
 
-def start(kind: str) -> tuple[bool, str]:
+def start(kind: str, ch8_mode: str = "knob") -> tuple[bool, str]:
     global _session
     with _session_lock:
         if _session is not None:
             _session.close()
             _session = None
         if kind == "joystick":
-            _session = JoystickWizard()
+            _session = JoystickWizard(ch8_mode)
             if not _session.ok:
                 error = _session.error
                 _session = None

@@ -232,12 +232,60 @@ CHANNELS_FILE = ROOT / "run" / "channels.json"
 from bridge_shm import read_shared_channels  # noqa: E402
 
 
+_config_cache: dict = {"mtime": None, "data": None}
+
+
+def hid_config_cached() -> dict:
+    """HID mapping config, re-read only when the file changes."""
+    try:
+        mtime = HID_CONFIG.stat().st_mtime
+    except OSError:
+        return {}
+    if _config_cache["mtime"] != mtime:
+        try:
+            _config_cache["data"] = json.loads(HID_CONFIG.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            _config_cache["data"] = {}
+        _config_cache["mtime"] = mtime
+    return _config_cache["data"] or {}
+
+
+def ch8_source(cfg: dict) -> dict | None:
+    """Describe what drives CH8 so the UI can render a raw-input mode view."""
+    default_values = [1000, 1200, 1400, 1600, 1800, 2000]
+    for item in cfg.get("axes", []):
+        if int(item.get("channel", 0)) == 8 and item.get("kind") == "multi":
+            return {
+                "kind": "knob",
+                "axis": item.get("axis"),
+                "reverse": bool(item.get("reverse")),
+                "levels": int(item.get("levels", 6)),
+                "values": item.get("values") or default_values,
+            }
+    for item in cfg.get("combine", []):
+        if int(item.get("channel", 0)) != 8:
+            continue
+        if item.get("a_axis") is not None and item.get("b_button") is not None:
+            return {
+                "kind": "mix",
+                "swa_axis": item.get("a_axis"),
+                "swa_reverse": bool(item.get("a_reverse", False)),
+                "mix_button": item.get("b_button"),
+                "mix_inverted": bool(item.get("b_inverted", False)),
+                "a_levels": int(item.get("a_levels", 3)),
+                "b_levels": int(item.get("b_levels", 2)),
+                "values": item.get("values") or default_values,
+            }
+    return None
+
+
 def api_channels() -> dict:
     """Live RC channel values published by hid2msp.py.
 
     Fast path: the bridge's named shared memory (written every frame).
     Fallback: the throttled JSON state file (older bridges, debugging).
     """
+    ch8 = ch8_source(hid_config_cached())
     fast = read_shared_channels()
     if fast is not None:
         age_ms = max(0, int(time.time() * 1000 - fast["ts"] * 1000))
@@ -252,6 +300,9 @@ def api_channels() -> dict:
                 "input_mode": fast["input_mode"],
                 "rate_hz": fast["rate_hz"],
                 "channels": fast["channels"],
+                "raw_axes": fast.get("raw_axes"),
+                "raw_buttons": fast.get("raw_buttons"),
+                "ch8": ch8,
                 "via": "shm",
             }
     if not CHANNELS_FILE.is_file():
@@ -272,6 +323,7 @@ def api_channels() -> dict:
         "input_mode": data.get("input_mode"),
         "rate_hz": data.get("rate_hz"),
         "channels": data.get("channels"),
+        "ch8": ch8,
     }
 
 
@@ -296,6 +348,7 @@ def api_logs(source: str, count: int) -> dict:
 def channel_summary(cfg: dict) -> list[dict]:
     """Flatten the HID mapping into a per-channel view for the UI."""
     channels: dict[int, dict] = {}
+    names: dict[int, str] = {}
 
     def put(ch: int, kind: str, detail: str) -> None:
         channels.setdefault(ch, {"channel": ch, "sources": []})
@@ -310,6 +363,8 @@ def channel_summary(cfg: dict) -> list[dict]:
         if kind == "multi":
             detail += f" · {item.get('levels')} 档"
         put(ch, "axis", detail)
+        if item.get("name"):
+            names.setdefault(ch, str(item["name"]))
     for item in cfg.get("buttons", []):
         ch = int(item.get("channel", 0))
         detail = (
@@ -319,15 +374,41 @@ def channel_summary(cfg: dict) -> list[dict]:
         if item.get("toggle"):
             detail += " · toggle"
         put(ch, "button", detail)
+        if item.get("name"):
+            names.setdefault(ch, str(item["name"]))
+    for item in cfg.get("combine", []):
+        ch = int(item.get("channel", 0))
+        a_levels = item.get("a_levels", 3)
+        b_levels = item.get("b_levels", 2)
+        if item.get("a_axis") is not None:
+            a_src = f"axis {item.get('a_axis')}"
+        else:
+            a_src = f"CH{item.get('a')}"
+        if item.get("b_button") is not None:
+            b_src = f"button {item.get('b_button')}"
+        else:
+            b_src = f"CH{item.get('b')}"
+        put(ch, "combine", f"{a_src} × {b_src} · {a_levels}×{b_levels} 档")
     for key, value in (cfg.get("constants") or {}).items():
         put(int(key), "const", f"常量 {value}")
+    for item in cfg.get("extras", []):
+        ch = int(item.get("channel", 0))
+        detail = (
+            f"{item.get('key')} · "
+            f"{item.get('low', 1000)}/{item.get('high', 2000)}"
+        )
+        if item.get("toggle", True):
+            detail += " · toggle"
+        put(ch, "extra", detail)
+        if item.get("name"):
+            names[ch] = str(item["name"])
 
     doc = cfg.get("channel_map") or {}
     mode_table = cfg.get("mode_table") or {}
     rows = []
     for ch in sorted(channels):
         row = channels[ch]
-        row["label"] = doc.get(str(ch), "")
+        row["label"] = names.get(ch) or doc.get(str(ch), "")
         rows.append(row)
     return rows, mode_table
 
@@ -350,6 +431,7 @@ def api_config() -> dict:
         "keyboard": cfg.get("keyboard") or {},
         "channels": rows,
         "mode_table": mode_table,
+        "ch8": ch8_source(cfg),
     }
 
 
@@ -467,6 +549,14 @@ def validate_config_text(text: str) -> tuple[bool, str]:
     bad_key = next((a for a, k in keys.items() if not str(k).strip()), None)
     if bad_key is not None:
         return False, f"keyboard.keys.{bad_key} 的按键不能为空"
+    for i, item in enumerate(data.get("extras") or []):
+        if not str(item.get("name", "")).strip():
+            return False, f"extras[{i}]：名称不能为空"
+        if not str(item.get("key", "")).strip():
+            return False, f"extras[{i}]（{item.get('name') or '?'}）：按键不能为空"
+        ch = item.get("channel")
+        if not isinstance(ch, int) or not 1 <= ch <= 16:
+            return False, f"extras[{i}]（{item.get('name') or '?'}）：通道必须是 1-16"
     RUN_DIR = ROOT / "run"
     tmp = RUN_DIR / ".validate-config.json"
     try:
@@ -476,7 +566,9 @@ def validate_config_text(text: str) -> tuple[bool, str]:
             [
                 sys.executable, "-c",
                 "import sys; sys.path.insert(0, sys.argv[1]); "
-                "import hid2msp; hid2msp.load_config(sys.argv[2])",
+                "import hid2msp, keyboard_input; "
+                "c = hid2msp.load_config(sys.argv[2]); "
+                "[keyboard_input.resolve_combo(e.key) for e in c.extras]",
                 str(SCRIPTS), str(tmp),
             ],
             cwd=ROOT, capture_output=True, text=True,
@@ -820,7 +912,10 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/wizard":
             op = str(payload.get("op", ""))
             if op == "start":
-                ok, msg = wizard.start(str(payload.get("kind", "")))
+                ok, msg = wizard.start(
+                    str(payload.get("kind", "")),
+                    str(payload.get("ch8_mode", "knob")),
+                )
                 self.send_json({"rc": 0 if ok else 2, "output": msg})
                 return
             if op == "save":
