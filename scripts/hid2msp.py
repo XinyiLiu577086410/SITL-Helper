@@ -783,8 +783,11 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool,
         print(f"input mode: {old} -> {mode}; active source: {active}", flush=True)
         publish(last_channels, active != "none (RC paused)", force=True)
 
+    last_swap_token: Optional[str] = None
+
     def poll_command_file() -> None:
-        """Read a runtime input-mode request written by the dashboard/CLI."""
+        """Read runtime requests (input mode, lane swap) from the command file."""
+        nonlocal last_swap_token
         if cmd_path is None:
             return
         try:
@@ -792,12 +795,25 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool,
         except OSError:
             return
         try:
-            desired = json.loads(raw).get("input") if raw.startswith("{") else raw
-        except (ValueError, AttributeError):
+            payload = json.loads(raw) if raw.startswith("{") else {}
+        except ValueError:
             return
+        desired = payload.get("input") if payload else raw
         desired = {"joystick": "hid"}.get(desired, desired)
         if desired in ("auto", "hid", "keyboard"):
             apply_mode(desired)
+        # One-shot lane swap for the SM001 interleaved 2-pos switches; the
+        # timestamped token makes each dashboard click apply exactly once.
+        token = payload.get("swap_2pos") if payload else None
+        if token and token != last_swap_token:
+            last_swap_token = token
+            request_swap = getattr(gamepad, "request_swap", None)
+            if callable(request_swap):
+                request_swap()
+                print("2-pos switch lanes swapped on request", flush=True)
+            else:
+                print("swap_2pos ignored: active device has no swappable lanes",
+                      file=sys.stderr, flush=True)
 
     try:
         while True:

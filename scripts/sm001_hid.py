@@ -192,6 +192,8 @@ class SM001Phoenix:
         self._held: tuple[int, int] | None = None
         self._axes = [-1.0] * 6 + [_norm(4), _norm(4)]
         self._buttons = [0, 0, 0, 0]
+        # Set by request_swap() (any thread), applied by the poll thread.
+        self._swap_pending = False
         self._queue: deque[bytes] = deque()
         self._lock = threading.Lock()
         self._stop = False
@@ -274,6 +276,26 @@ class SM001Phoenix:
             1 if swa > 192 else 0,
         ]
 
+    def request_swap(self) -> None:
+        """Ask the poll thread to swap the two 2-pos lane identities.
+
+        Which lane is which physical switch (SWB vs SWC) is a coin flip
+        decided by the frame parity when the device handle is opened, so the
+        assignment can only be fixed at runtime, not by configuration.
+        """
+        with self._lock:
+            self._swap_pending = True
+
+    def _apply_swap(self) -> None:
+        self._streams = [self._streams[1], self._streams[0]]
+        self._held = None
+        # Refresh the derived outputs now; waiting for the next frame would
+        # leave the old (wrong) identities visible for one poll cycle.
+        self._axes[6] = _norm(self._streams[0])
+        self._axes[7] = _norm(self._streams[1])
+        self._buttons[0] = 1 if self._streams[0] > 128 else 0
+        self._buttons[1] = 1 if self._streams[1] > 128 else 0
+
     def poll(self) -> Tuple[List[float], List[int]]:
         # Consume every queued frame in arrival order (the demultiplexer
         # needs the full sequence); only the resulting state is returned.
@@ -289,6 +311,11 @@ class SM001Phoenix:
             if time.monotonic() >= deadline:
                 raise SM001Disconnected("no report")
             time.sleep(0.002)
+        with self._lock:
+            swap = self._swap_pending
+            self._swap_pending = False
+        if swap:
+            self._apply_swap()
         for frame in frames:
             self._consume(frame)
         return list(self._axes), list(self._buttons)

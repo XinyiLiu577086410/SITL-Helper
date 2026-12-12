@@ -739,6 +739,20 @@ def api_backup(label: str) -> dict:
 
 def api_input(source: str) -> dict:
     """Hot-switch the bridge input source via its command file (no restart)."""
+    if source == "swap_2pos":
+        # One-shot lane swap for the SM001's interleaved 2-pos switches.
+        # The timestamp token lets the bridge apply each request once.
+        try:
+            INPUT_MODE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            tmp = INPUT_MODE_FILE.with_name(INPUT_MODE_FILE.name + ".tmp")
+            tmp.write_text(
+                json.dumps({"swap_2pos": datetime.now().isoformat(timespec="milliseconds")}),
+                encoding="utf-8",
+            )
+            os.replace(tmp, INPUT_MODE_FILE)
+        except OSError as exc:
+            return {"rc": 1, "output": f"cannot write {INPUT_MODE_FILE}: {exc}"}
+        return {"rc": 0, "output": "已请求对调 SWB/SWC，桥在 0.5 秒内生效（无需重启）"}
     if source not in {"auto", "joystick", "keyboard"}:
         return {"rc": 2, "output": "source must be auto, joystick or keyboard"}
     try:

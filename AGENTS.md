@@ -19,7 +19,7 @@
 |---|---|
 | `sitlctl.py` / `sitlctl.cmd` | 主 CLI（~2700 行）。`hidctl.cmd` 是兼容壳，勿删 |
 | `scripts/hid2msp.py` | 桥本体：输入源三模式（auto/hid/keyboard）、通道合成、StateWriter。开设备走 `open_hid_device()`：SDL 失败自动回退 SM001 原生后端 |
-| `scripts/sm001_hid.py` | 富斯 SM001 特别适配：PhoenixRC 模式（VID_1781&PID_0898，厂商页 SDL 不可见）ctypes 直读 9 字节报告。byte8 是 SWB/SWC **逐帧交错**（奇偶相位每次连接任意，按 A/B 两路解复用+持帧确认抗丢帧，不区分物理 SWB/SWC）；专用后台线程阻塞 ReadFile（设备 90Hz > 桥 50Hz，轮询会丢帧导致两路身份互换）。8 轴 + 4 合成按钮（A/B/SWA上/SWA下）。SWA 三档只有此模式可用；XTR/G3/APD 模式固件把 SWA 量化成 1bit |
+| `scripts/sm001_hid.py` | 富斯 SM001 特别适配：PhoenixRC 模式（VID_1781&PID_0898，厂商页 SDL 不可见，无 value/button caps，9 字节原始报告是唯一数据源）ctypes 直读。byte8 是 SWB/SWC **逐帧交错**（奇偶相位解复用+持帧确认抗丢帧）；专用后台线程阻塞 ReadFile（设备 90Hz > 桥 50Hz，轮询会丢帧导致两路身份互换）。**两路身份在每次打开句柄时是 50/50 硬币**（实测重启桥即翻面），配置无法固定——运行时对调走命令文件 `swap_2pos`（看板「SWB/SWC 对调」按钮，`request_swap()` 就地换 lane，不重启桥）。8 轴 + 4 合成按钮（A/B/SWA上/SWA下）。SWA 三档只有此模式可用；XTR/G3/APD 模式固件把 SWA 量化成 1bit |
 | `scripts/keyboard_input.py` | Win32 全局键盘捕获，组合键、前台窗口限制；`ExtraKeys`=附加命名绑定（键盘键→空闲通道，手柄飞行时也生效） |
 | `scripts/logpump.py` | 进程托管泵：时间戳日志、退出码、pidfile（内部组件） |
 | `dashboard/server.py` + `static/` | 看板。API 全部以 `/api/` 开头；无框架无依赖 |
@@ -49,7 +49,7 @@ sitlctl.cmd kill-strays                              REM 杀掉未托管的 inav
 1. **永不向 SITL 的 TCP 端口（5760-5763）发起探测性连接**。Cygwin 版 SITL 向已断开的 socket 写入会吃 SIGPIPE 直接死（上游 master 至今未修）。端口状态一律 `netstat -ano` 解析；等端口就绪只能用这种方式轮询。
 2. **退出码解读**（`logs/sitl.log`，Cygwin 编码 `信号<<8`）：`0x800`=SIGFPE（除零，2026-11 后未再现）、`0xD00`=SIGPIPE（2026-12-10 修掉探测后未再现）、`1`=正常停止/手动终止，**不是崩溃**。
 3. **所有子进程必须带 `CREATE_NO_WINDOW`**（hidctl/logpump/server 已全部落实）。服务器后台运行时没有控制台，漏一个用户桌面就会弹 shell 窗口。
-4. **桥→看板快路径是命名共享内存**（`SITLHelperBridgeState`，seqlock，桥每帧写）；`run/channels.json` 降为 5Hz 兜底/调试。命令 `run/input-mode.json`（看板写，桥 0.5s 轮询热切换输入源）。改映射配置才需要重启桥。桥和看板之间不走 socket（桥是飞行关键单线程进程，不引入网络面）。
+4. **桥→看板快路径是命名共享内存**（`SITLHelperBridgeState`，seqlock，桥每帧写）；`run/channels.json` 降为 5Hz 兜底/调试。命令 `run/input-mode.json`（看板写，桥 0.5s 轮询）：`{"input": ...}` 热切换输入源，`{"swap_2pos": "<时间戳令牌>"}` SM001 两档开关车道对调（令牌去重，每条命令只生效一次）。改映射配置才需要重启桥。桥和看板之间不走 socket（桥是飞行关键单线程进程，不引入网络面）。
 5. **配置保存三重校验**：JSON 语法 → 语义白名单（轴 kind、multi values、16 个必需键盘动作，含 nav_wp）→ 子进程真实 `hid2msp.load_config`。保存前自动备份到 `config/runtime/hid2msp-backups/`。
 6. **`config/INAV_SITL_MINIMAL_NODEFAULTS.txt` 是用户手动维护的**（Configurator diff all 同步），不要替他提交；他可能长期保持未提交状态。
 7. **`https%3a%2f%2f...` 目录是 Cygwin 安装缓存残留**，不是项目文件（已 gitignore），不要提交、也不要当源码读。

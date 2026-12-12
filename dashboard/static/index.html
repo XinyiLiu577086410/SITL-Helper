@@ -166,6 +166,8 @@
         <button class="chip input-chip" data-input="auto">自动</button>
         <button class="chip input-chip" data-input="joystick"><span class="dev-lamp" id="lamp-joystick"></span>手柄</button>
         <button class="chip input-chip" data-input="keyboard"><span class="dev-lamp" id="lamp-keyboard"></span>键盘</button>
+        <button class="btn btn-sm hidden" id="swap-2pos"
+                title="SM001 的两个两档开关（SWB/SWC）在固件里逐帧交错，身份在每次设备打开时随机；发现 ARM 与混控开关互换时点这里就地对调（无需重启桥）">SWB/SWC 对调</button>
       </div>
       <div class="stat-actions">
         <button class="btn btn-sm" data-action="start" data-component="bridge">启动</button>

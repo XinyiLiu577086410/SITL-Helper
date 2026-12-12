@@ -714,6 +714,29 @@ $$("[data-input]").forEach((chip) => {
 $("#doctor-run").addEventListener("click", runDoctor);
 $("#backups-refresh").addEventListener("click", refreshBackups);
 
+/* SM001 2-pos lane swap (runtime, no bridge restart) */
+$("#swap-2pos").addEventListener("click", async () => {
+  const btn = $("#swap-2pos");
+  btn.disabled = true;
+  try {
+    const result = await api("/api/input", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: "swap_2pos" }),
+    });
+    toast(result.output || "", result.rc !== 0);
+  } catch (err) {
+    toast(`对调请求出错：${err.message}`, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// Only SM001's PhoenixRC-native backend has the interleaved lanes to swap.
+function updateSwapButton(device) {
+  $("#swap-2pos").classList.toggle("hidden", !(device || "").includes("SM001"));
+}
+
 /* ==================== profiles (config schemes) ==================== */
 const PROFILE_UI = {
   full: {
@@ -1466,8 +1489,10 @@ async function refreshChannels() {
     $$("[data-input]").forEach((c) =>
       c.classList.toggle("live", c.dataset.input === data.source));
     updateInputLamps(true, data.source, data.sending, data.input_mode);
+    updateSwapButton(data.device);
   } else {
     updateInputLamps(false);
+    updateSwapButton(null);
   }
   updateGimbals(live ? data.channels : null);
   updateModeHighlight(live ? data.channels : null);
