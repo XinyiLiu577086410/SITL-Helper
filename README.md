@@ -121,3 +121,7 @@ sitlctl.cmd config check     REM 映射文件三重校验
 - [INAV](https://github.com/iNavFlight/inav) 10.0 · [INAV Configurator](https://github.com/iNavFlight/inav-configurator)
 - [INAV-X-Plane-HITL](3rdparty/INAV-X-Plane-HITL/) 插件
 - 调研与协议笔记：[docs/SOLUTION.md](docs/SOLUTION.md)
+
+## 开源协议
+
+本项目以 [GPL-3.0](LICENSE) 协议开源。`3rdparty/` 下的第三方项目（INAV、INAV-X-Plane-HITL 等）遵循其各自的许可证。
