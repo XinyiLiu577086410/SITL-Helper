@@ -264,15 +264,6 @@ class JoystickWizard:
             ):
                 self._retry_step_locked()
                 return True, ""
-            if (
-                action == "skip"
-                and self.ch8_mode == "mix"
-                and self.steps[self.step_index] == "swb"
-                and self.phase in ("prepare", "detect")
-            ):
-                self.results[self.steps[self.step_index]] = None
-                self._advance_locked()
-                return True, ""
             if action == "extra_capture" and self.phase == "extras":
                 return self._extra_capture_locked(payload)
             if action == "extra_remove" and self.phase == "extras":
@@ -433,8 +424,6 @@ class JoystickWizard:
     def _enter_prepare_locked(self) -> None:
         step = self.steps[self.step_index]
         self.phase = "prepare"
-        skippable = self.ch8_mode == "mix" and step == "swb"
-        suffix = "；不分配就点「跳过本步」" if skippable else ""
         if step == "knob":
             self.message = "把模式旋钮转到最低档（第 1 档），然后点击「准备好了」"
         elif step == "swa":
@@ -442,7 +431,7 @@ class JoystickWizard:
         elif step == "mixsw":
             self.message = "把参与混控的两档开关拨到「LOW/关」，然后点击「准备好了」"
         elif step == "swb":
-            self.message = f"把 ARM 开关拨到「上锁/未解锁」，然后点击「准备好了」{suffix}"
+            self.message = "把 ARM 开关拨到「上锁/未解锁」，然后点击「准备好了」"
 
     def _enter_extras_locked(self) -> None:
         self.phase = "extras"
@@ -838,12 +827,8 @@ class JoystickWizard:
                 result_rows.append(f"CH8 混控 SWA：axis {r['axis']}（3 档 x 两档，{'反向' if r['reverse'] else '正向'}）")
             if self.results.get("mixsw"):
                 result_rows.append(f"CH8 混控两档开关：button {self.results['mixsw']['button']}")
-            if "swb" in self.results:
-                r = self.results["swb"]
-                if r is None:
-                    result_rows.append("CH5 ARM：跳过（不分配通道）")
-                else:
-                    result_rows.append(f"CH5 ARM：button {r['button']}")
+            if self.results.get("swb"):
+                result_rows.append(f"CH5 ARM：button {self.results['swb']['button']}")
             for e in self.extras:
                 if e["kind"] == "key":
                     result_rows.append(f"CH{e['channel']} {e['name']}：键盘 {e['key']}")
@@ -886,6 +871,8 @@ class JoystickWizard:
                     raise RuntimeError("混控步骤（SWA / 两档开关）尚未采集")
             elif not self.results.get("knob"):
                 raise RuntimeError("模式旋钮尚未采集")
+            if not self.results.get("swb"):
+                raise RuntimeError("ARM 开关尚未采集")
             detected = [
                 (r["channel"], r["axis"], r["kind"], r["reverse"])
                 for r in (self.results[s[0]] for s in STICK_SPECS)

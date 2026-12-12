@@ -1667,11 +1667,7 @@ function renderJoyWizard(st) {
   wizardShow($("#wizard-ch8"), true);
   const ch8 = document.querySelector(`input[name="wizard-ch8-mode"][value="${st.ch8_mode}"]`);
   if (ch8) ch8.checked = true;
-  wizardShow(
-    $("#wizard-skip"),
-    st.ch8_mode === "mix" && st.step === "swb"
-      && (st.phase === "prepare" || st.phase === "detect"),
-  );
+  wizardShow($("#wizard-skip"), false);
   renderWizExtras(st);
 }
 
