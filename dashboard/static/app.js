@@ -659,6 +659,22 @@ $("#invert-run").addEventListener("click", async () => {
 $("#config-check").addEventListener("click", () =>
   postOp("/api/config", { op: "check" }, "校验配置"));
 
+let serverStopped = false;
+$("#server-shutdown").addEventListener("click", async () => {
+  if (!confirm("停止看板后台服务？\n\n本页面会随之断开（SITL 与手柄桥不受影响）。下次双击桌面「SITL Helper 看板」快捷方式会重新拉起。")) return;
+  try {
+    await api("/api/server", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ op: "shutdown" }),
+    });
+  } catch (err) {
+    // the server may die before the response arrives; that is fine
+  }
+  serverStopped = true;
+  settingsOut("✔ 看板服务已停止，可以直接关闭本页。\nSITL 与手柄桥仍在运行；下次双击桌面「SITL Helper 看板」快捷方式会重新拉起看板。");
+});
+
 $("#config-load").addEventListener("click", async () => {
   if (!confirm("加载 CLI 配置会写入 eeprom 并重启 SITL，端口会短暂断开。继续？")) return;
   await postOp("/api/config", { op: "load" }, "加载 CLI 配置到 eeprom");
@@ -1517,10 +1533,10 @@ loadConfig();
 refreshLogs();
 refreshChannels();
 refreshProfiles();
-setInterval(refreshStatus, 2500);
-setInterval(refreshChannels, 50);
+setInterval(() => { if (!serverStopped) refreshStatus(); }, 2500);
+setInterval(() => { if (!serverStopped) refreshChannels(); }, 50);
 setInterval(() => {
-  if ($("#log-follow").checked && !$("#pane-logs").classList.contains("hidden")) refreshLogs();
+  if (!serverStopped && $("#log-follow").checked && !$("#pane-logs").classList.contains("hidden")) refreshLogs();
 }, 2000);
 
 /* ---------------- setup wizard ---------------- */

@@ -893,7 +893,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/")
-        if route not in {"/api/action", "/api/invert", "/api/config", "/api/backup", "/api/restore", "/api/input", "/api/profiles", "/api/wizard", "/api/strays"}:
+        if route not in {"/api/action", "/api/invert", "/api/config", "/api/backup", "/api/restore", "/api/input", "/api/profiles", "/api/wizard", "/api/strays", "/api/server"}:
             self.send_error(404, "not found")
             return
         try:
@@ -913,6 +913,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         if route == "/api/strays":
             self.send_json(api_strays_op(str(payload.get("op", ""))))
+            return
+        if route == "/api/server":
+            if str(payload.get("op", "")) != "shutdown":
+                self.send_json({"error": "unknown op"}, 400)
+                return
+            self.send_json({"rc": 0, "output": "dashboard server shutting down"})
+            # shutdown() must run outside the serve_forever thread; the small
+            # delay lets this response reach the client first.
+            threading.Timer(0.4, self.server.shutdown).start()
             return
         if route == "/api/invert":
             try:
