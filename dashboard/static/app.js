@@ -145,7 +145,9 @@ function renderStatus(s) {
   setNode("node-xplane", xplane.running ? "on" : "off");
   setNode("node-hitl", hitl.connected ? "on" : hitl.installed ? "off" : "warn");
   setNode("node-configurator", (links["5760"] || {}).established > 0 ? "on" : "off");
-  setNode("node-osd", sitl.running ? "on" : "off");
+  // The OSD canvas lives inside the HITL plugin; it only exists while the
+  // plugin is running (i.e. connected to 5761), not merely when SITL is up.
+  setNode("node-osd", hitl.connected ? "on" : "off");
 
   // diagram edges
   setEdge("edge-hid", bridge.running);
