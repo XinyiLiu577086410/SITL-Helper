@@ -497,7 +497,7 @@ def synthetic_channels(t: float) -> List[int]:
 # Main loop
 # ---------------------------------------------------------------------------
 SHM_NAME = "SITLHelperBridgeState"
-SHM_VERSION = 2
+SHM_VERSION = 3
 SHM_SIZE = 256
 SHM_SOURCE_IDS = {None: 0, "joystick": 1, "keyboard": 2}
 SHM_MODE_IDS = {None: 255, "auto": 0, "hid": 1, "keyboard": 2}
@@ -541,15 +541,15 @@ class StateWriter:
         chans = [int(v) for v in channels] if channels is not None else [0] * 16
         dev = (device or "").encode("utf-8", "replace")[:63]
         if raw is not None:
-            axes_raw = list(raw[0])[:8]
+            axes_raw = list(raw[0])[:12]
             buttons_raw = [1 if b else 0 for b in list(raw[1])[:16]]
         else:
             axes_raw, buttons_raw = [], []
-        axes_raw += [0.0] * (8 - len(axes_raw))
+        axes_raw += [0.0] * (12 - len(axes_raw))
         buttons_raw += [0] * (16 - len(buttons_raw))
         axes_i16 = [int(max(-1.0, min(1.0, float(v))) * 32767) for v in axes_raw]
-        self._shm[16:160] = struct.pack(
-            "<dBBBBf16H64s8h16B",
+        self._shm[16:168] = struct.pack(
+            "<dBBBBf16H64s12h16B",
             time.time(),
             1 if sending else 0,
             SHM_SOURCE_IDS.get(source, 0),
@@ -562,7 +562,7 @@ class StateWriter:
             *buttons_raw,
         )
         self._seq += 1
-        self._shm[160:168] = struct.pack("<Q", self._seq)
+        self._shm[168:176] = struct.pack("<Q", self._seq)
         self._shm[8:16] = struct.pack("<Q", self._seq)  # rest state: seq1 == seq2 (even)
 
     def update(

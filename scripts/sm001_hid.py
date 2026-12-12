@@ -23,9 +23,10 @@ never become visible on the output.
 
 This module exposes the same duck-typed interface as ``hid2msp.Gamepad``
 (name / num_axes / num_buttons / poll / close).  Axes 0-5 are report
-bytes 1-6 normalized to -1..1; axes 6-7 are the two demultiplexed
-byte-8 streams.  The switches are additionally synthesized as buttons so
-the existing button-detection flows work unchanged:
+bytes 1-6 normalized to -1..1 (axis 5 = SWA); axes 6-7 are the two
+demultiplexed byte-8 streams; axis 8 is report byte 7 (the VRA mode
+knob, 0x04..0xFC).  The switches are additionally synthesized as buttons
+so the existing button-detection flows work unchanged:
 
     button 0 : switch A high   button 2 : SWA up
     button 1 : switch B high   button 3 : SWA down
@@ -163,7 +164,7 @@ SW_LEVELS = (0x04, 0xFB)
 class SM001Phoenix:
     """Gamepad-compatible wrapper around the PhoenixRC-mode vendor report."""
 
-    num_axes = 8
+    num_axes = 9
     num_buttons = 4
 
     def __init__(self) -> None:
@@ -190,7 +191,7 @@ class SM001Phoenix:
         # A parity-inconsistent frame held back unpublished as (slot, value)
         # until the next frame proves it a switch flip or a parity slip.
         self._held: tuple[int, int] | None = None
-        self._axes = [-1.0] * 6 + [_norm(4), _norm(4)]
+        self._axes = [-1.0] * 6 + [_norm(4), _norm(4), _norm(4)]
         self._buttons = [0, 0, 0, 0]
         # Set by request_swap() (any thread), applied by the poll thread.
         self._swap_pending = False
@@ -274,6 +275,7 @@ class SM001Phoenix:
         lane0, lane1 = self._lanes()
         self._axes = [_norm(v) for v in raw[:5]] + [_norm(swa)]
         self._axes += [_norm(lane0), _norm(lane1)]
+        self._axes.append(_norm(raw[6]))  # byte 7: VRA mode knob
         self._buttons = [
             1 if lane0 > 128 else 0,
             1 if lane1 > 128 else 0,

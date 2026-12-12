@@ -19,6 +19,10 @@ Layout (little-endian, seqlock-guarded):
     128 8h   raw axes, scaled by 32767, zero-padded
     144 16B  raw buttons (0/1)
     160 Q    seq2
+  v3 (more raw axes, e.g. SM001's 9th knob axis):
+    128 12h  raw axes, scaled by 32767, zero-padded
+    152 16B  raw buttons (0/1)
+    168 Q    seq2
 """
 
 from __future__ import annotations
@@ -52,11 +56,11 @@ def read_shared_channels() -> dict | None:
     if buf is None:
         return None
     for _ in range(3):
-        header = buf[0:168]
+        header = buf[0:176]
         if header[:4] != b"HIDC":
             return None
         version = struct.unpack_from("<I", header, 4)[0]
-        if version not in (1, 2):
+        if version not in (1, 2, 3):
             return None
         seq1 = struct.unpack_from("<Q", header, 8)[0]
         if seq1 % 2:
@@ -68,7 +72,11 @@ def read_shared_channels() -> dict | None:
         raw_axes: list[float] = []
         raw_buttons: list[int] = []
         seq2_at = 128
-        if version >= 2:
+        if version >= 3:
+            raw_axes = [v / 32767.0 for v in struct.unpack_from("<12h", header, 128)]
+            raw_buttons = list(struct.unpack_from("<16B", header, 152))
+            seq2_at = 168
+        elif version == 2:
             raw_axes = [v / 32767.0 for v in struct.unpack_from("<8h", header, 128)]
             raw_buttons = list(struct.unpack_from("<16B", header, 144))
             seq2_at = 160
