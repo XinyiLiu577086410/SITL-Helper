@@ -1671,7 +1671,7 @@ function renderJoyWizard(st) {
   if (ch8) ch8.checked = true;
   wizardShow(
     $("#wizard-skip"),
-    st.ch8_mode === "mix" && (st.step === "swc" || st.step === "swb")
+    (st.step === "swc" || (st.ch8_mode === "mix" && st.step === "swb"))
       && (st.phase === "prepare" || st.phase === "detect"),
   );
 }

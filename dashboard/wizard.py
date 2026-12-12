@@ -27,6 +27,7 @@ import sitlctl  # noqa: E402  (puts scripts/ and .deps/ on sys.path)
 from bridge_shm import read_shared_channels  # noqa: E402
 from keyboard_input import (  # noqa: E402
     KEYBOARD_ACTIONS,
+    REQUIRED_KEYBOARD_ACTIONS,
     capture_combo,
     normalize_combo,
     resolve_combo,
@@ -215,8 +216,10 @@ class JoystickWizard:
                 return True, ""
             if (
                 action == "skip"
-                and self.ch8_mode == "mix"
-                and self.steps[self.step_index] in ("swc", "swb")
+                and (
+                    self.steps[self.step_index] == "swc"
+                    or (self.ch8_mode == "mix" and self.steps[self.step_index] == "swb")
+                )
                 and self.phase in ("prepare", "detect")
             ):
                 self.results[self.steps[self.step_index]] = None
@@ -281,7 +284,7 @@ class JoystickWizard:
     def _enter_prepare_locked(self) -> None:
         step = self.steps[self.step_index]
         self.phase = "prepare"
-        skippable = self.ch8_mode == "mix" and step in ("swc", "swb")
+        skippable = step == "swc" or (self.ch8_mode == "mix" and step == "swb")
         suffix = "；不分配就点「跳过本步」" if skippable else ""
         if step == "knob":
             self.message = "把模式旋钮转到最低档（第 1 档），然后点击「准备好了」"
@@ -648,7 +651,7 @@ class JoystickWizard:
                 if sid in self.results:
                     r = self.results[sid]
                     if r is None:
-                        result_rows.append(f"{label}：跳过（停靠 1000）")
+                        result_rows.append(f"{label}：跳过（不分配通道）")
                     else:
                         result_rows.append(f"{label}：button {r['button']}")
             return {
@@ -815,7 +818,7 @@ class KeyboardWizard:
     def state(self) -> dict:
         with self.lock:
             rows = []
-            for action in KEYBOARD_ACTIONS:
+            for action in REQUIRED_KEYBOARD_ACTIONS:
                 rows.append({
                     "action": action,
                     "label": KEY_ACTION_LABELS.get(action, action),
@@ -823,19 +826,19 @@ class KeyboardWizard:
                     "error": self.errors.get(action, ""),
                     "capturing": self.capturing == action,
                 })
-            done = sum(1 for a in KEYBOARD_ACTIONS if a in self.keys)
+            done = sum(1 for a in REQUIRED_KEYBOARD_ACTIONS if a in self.keys)
             return {
                 "kind": self.kind,
                 "rows": rows,
                 "done_count": done,
-                "total": len(KEYBOARD_ACTIONS),
+                "total": len(REQUIRED_KEYBOARD_ACTIONS),
                 "capturing": self.capturing,
-                "can_save": done == len(KEYBOARD_ACTIONS),
+                "can_save": done == len(REQUIRED_KEYBOARD_ACTIONS),
             }
 
     def build_config_text(self) -> str:
         with self.lock:
-            missing = [a for a in KEYBOARD_ACTIONS if a not in self.keys]
+            missing = [a for a in REQUIRED_KEYBOARD_ACTIONS if a not in self.keys]
             if missing:
                 raise RuntimeError("还缺按键：" + "、".join(missing))
             try:

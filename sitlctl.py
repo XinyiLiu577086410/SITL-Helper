@@ -49,6 +49,7 @@ if (ROOT / ".deps").is_dir():
     sys.path.insert(0, str(ROOT / ".deps"))
 from keyboard_input import (  # noqa: E402
     KEYBOARD_ACTIONS,
+    REQUIRED_KEYBOARD_ACTIONS,
     capture_combo,
     input_available,
     normalize_combo,
@@ -2093,7 +2094,8 @@ def build_joystick_config(
         channel_map["8"] = f"6-position mode (axis{knob[0]})"
     for channel, label, switch in ((5, "ARM", swb), (6, "NAV WP", swc)):
         if switch is None:
-            constants[channel] = 1000  # parked low; no channel_map label
+            # Skipped: leave the channel unassigned (no parked constant) so
+            # the user can own it later via extras or the mapping editor.
             continue
         button, invert = switch
         buttons.append(
@@ -2241,7 +2243,6 @@ KEYBOARD_SETUP_STEPS = [
     ("throttle_up", "Throttle up"),
     ("throttle_down", "Throttle down"),
     ("arm", "Arm / disarm"),
-    ("nav_wp", "NAV WP toggle"),
     ("mode_1", "Mode 1"),
     ("mode_2", "Mode 2"),
     ("mode_3", "Mode 3"),
@@ -2340,7 +2341,7 @@ def cmd_setup_keyboard(no_write: bool = False, restart: bool = False) -> int:
     for action, label in KEYBOARD_SETUP_STEPS:
         print(f"{label:<20} {keys.get(action, '')}")
 
-    missing = [action for action in KEYBOARD_ACTIONS if action not in keys]
+    missing = [action for action in REQUIRED_KEYBOARD_ACTIONS if action not in keys]
     if missing:
         err("keyboard config incomplete: " + ", ".join(missing))
         err("run the wizard again and set every action (or press s only if it already has a key)")

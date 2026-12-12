@@ -161,6 +161,9 @@ _MODIFIER_ORDER = ("ctrl", "shift", "alt", "win")
 _MODIFIER_VKS = {0x10, 0x11, 0x12, 0x5B, 0x5C}
 _WIN_VKS = (0x5B, 0x5C)
 
+# Every action the runtime understands.  nav_wp is optional: NAV WP is a
+# user-named extra binding now, but legacy configs that still bind a key to
+# nav_wp stay valid and keep working.
 KEYBOARD_ACTIONS: Tuple[str, ...] = (
     "roll_left",
     "roll_right",
@@ -178,6 +181,11 @@ KEYBOARD_ACTIONS: Tuple[str, ...] = (
     "mode_4",
     "mode_5",
     "mode_6",
+)
+
+# Actions a keyboard mapping must bind before the bridge accepts it.
+REQUIRED_KEYBOARD_ACTIONS: Tuple[str, ...] = tuple(
+    a for a in KEYBOARD_ACTIONS if a != "nav_wp"
 )
 
 MODE_VALUES = (1000, 1200, 1400, 1600, 1800, 2000)
@@ -438,7 +446,7 @@ class KeyboardInput:
 
     def __init__(self, config: KeyboardConfig) -> None:
         self.config = config
-        missing = [action for action in KEYBOARD_ACTIONS if action not in config.keys]
+        missing = [a for a in REQUIRED_KEYBOARD_ACTIONS if a not in config.keys]
         if missing:
             raise RuntimeError(
                 "keyboard is not configured (missing: "

@@ -50,7 +50,7 @@ sitlctl.cmd kill-strays                              REM 杀掉未托管的 inav
 2. **退出码解读**（`logs/sitl.log`，Cygwin 编码 `信号<<8`）：`0x800`=SIGFPE（除零，2026-11 后未再现）、`0xD00`=SIGPIPE（2026-12-10 修掉探测后未再现）、`1`=正常停止/手动终止，**不是崩溃**。
 3. **所有子进程必须带 `CREATE_NO_WINDOW`**（hidctl/logpump/server 已全部落实）。服务器后台运行时没有控制台，漏一个用户桌面就会弹 shell 窗口。
 4. **桥→看板快路径是命名共享内存**（`SITLHelperBridgeState`，seqlock，桥每帧写）；`run/channels.json` 降为 5Hz 兜底/调试。命令 `run/input-mode.json`（看板写，桥 0.5s 轮询）：`{"input": ...}` 热切换输入源，`{"swap_2pos": "<时间戳令牌>"}` SM001 两档开关车道对调（令牌去重，每条命令只生效一次；桥启动时把文件里已有令牌视为已消费，不重放启动前的过期请求）。改映射配置才需要重启桥。桥和看板之间不走 socket（桥是飞行关键单线程进程，不引入网络面）。
-5. **配置保存三重校验**：JSON 语法 → 语义白名单（轴 kind、multi values、16 个必需键盘动作，含 nav_wp）→ 子进程真实 `hid2msp.load_config`。保存前自动备份到 `config/runtime/hid2msp-backups/`。
+5. **配置保存三重校验**：JSON 语法 → 语义白名单（轴 kind、multi values、15 个必需键盘动作）→ 子进程真实 `hid2msp.load_config`。保存前自动备份到 `config/runtime/hid2msp-backups/`。nav_wp 已从必需动作降为可选（走 extras 附加绑定），但仍是已知动作：旧配置里保留 nav_wp 绑定时校验和运行都正常。
 6. **`config/INAV_SITL_MINIMAL_NODEFAULTS.txt` 是用户手动维护的**（Configurator diff all 同步），不要替他提交；他可能长期保持未提交状态。
 7. **`https%3a%2f%2f...` 目录是 Cygwin 安装缓存残留**，不是项目文件（已 gitignore），不要提交、也不要当源码读。
 8. **7100 端口双绑定**：Kimi 预览托管可能自己也起 `server.py`（`SO_REUSEADDR` 允许多个 LISTENING），页面行为怪异时先 `netstat -ano | findstr :7100` 查有几个监听 pid、各是什么时候的代码。
