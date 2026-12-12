@@ -1606,6 +1606,7 @@ function renderJoyWizard(st) {
   $("#wizard-device").textContent = st.device
     ? `设备：${st.device}${sm001 ? "（SM001 特别适配：SWA 三档可用）" : ""}`
     : "";
+  wizardShow($("#wizard-ch8-sm001-hint"), !!sm001);
   renderWizGimbals(st);
   const steps = $("#wizard-steps");
   if (!steps._bound) {
