@@ -2015,6 +2015,7 @@ def build_joystick_config(
     swb: tuple[int, bool] | None,
     mix: tuple[int, bool, tuple[int, bool]] | None = None,
     centers: dict[int, float] | None = None,
+    spans: dict[int, tuple[float, float]] | None = None,
 ) -> dict:
     """Merge wizard-detected joystick mappings into an existing config dict.
 
@@ -2026,6 +2027,8 @@ def build_joystick_config(
     (button, inverted) for NAV WP / ARM; either may be None when the wizard
     skipped it (channel parked at 1000, no channel_map label).
     ``centers`` maps axis -> measured raw resting value (stick calibration).
+    ``spans`` maps axis -> (lo, hi) measured raw travel extremes; the bridge
+    maps them to 1000/2000 us so the physical stick throw uses the full range.
     """
     axis_of = {channel: axis for channel, axis, _kind, _reverse in detected}
     axes = []
@@ -2042,6 +2045,9 @@ def build_joystick_config(
         center = (centers or {}).get(axis, 0.0)
         if abs(center) > 0.005:
             entry["center"] = round(center, 4)
+        span = (spans or {}).get(axis)
+        if span is not None:
+            entry["lo"], entry["hi"] = round(span[0], 4), round(span[1], 4)
         axes.append(entry)
     buttons = []
     constants: dict[int, int] = {}

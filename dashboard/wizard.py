@@ -172,6 +172,11 @@ class JoystickWizard:
         self.baseline_axes: list[float] = []
         self.baseline_buttons: list[bool] = []
         self.center_axes: list[float] = []
+        # Running per-axis travel extremes observed over the whole session;
+        # the stick steps sweep each axis to both ends, so by save time these
+        # bracket the physical throw and become the lo/hi calibration.
+        self._axis_lo: list[float] = list(self._axes)
+        self._axis_hi: list[float] = list(self._axes)
         self.detector: _AxisHoldDetector | None = None
         self.multi_warn = ""
         self.release_until = 0.0
@@ -392,6 +397,13 @@ class JoystickWizard:
         self.stop_event.set()
 
     def _tick_locked(self, axes, buttons) -> None:
+        for i, v in enumerate(axes):
+            if i < len(self._axis_lo):
+                self._axis_lo[i] = min(self._axis_lo[i], v)
+                self._axis_hi[i] = max(self._axis_hi[i], v)
+            else:
+                self._axis_lo.append(v)
+                self._axis_hi.append(v)
         self.telemetry["axes"] = [round(v, 3) for v in axes]
         if self.detector is not None:
             self.detector.update(axes)
@@ -614,12 +626,16 @@ class JoystickWizard:
                     center = r.get("neutral")
                     if center is None and r["axis"] < len(self.center_axes):
                         center = self.center_axes[r["axis"]]
-                    axis_map[spec_id] = {
+                    entry = {
                         "axis": r["axis"],
                         "reverse": r["reverse"],
                         "unipolar": kind == "unipolar",
                         "center": center or 0.0,
                     }
+                    if r["axis"] < len(self._axis_lo):
+                        entry["lo"] = round(self._axis_lo[r["axis"]], 3)
+                        entry["hi"] = round(self._axis_hi[r["axis"]], 3)
+                    axis_map[spec_id] = entry
             if self.results.get("knob"):
                 r = self.results["knob"]
                 result_rows.append(f"CH8 模式旋钮：axis {r['axis']}（6 档，{'反向' if r['reverse'] else '正向'}）")
@@ -691,13 +707,25 @@ class JoystickWizard:
                 # rescale, so only plausible centers count.
                 if resting is not None and abs(resting) <= 0.3:
                     centers[r["axis"]] = resting
+            spans = {}
+            for _sid, _label, _ch, _kind, _f, _s, _t in STICK_SPECS:
+                r = self.results.get(_sid)
+                if not r or r["axis"] >= len(self._axis_lo):
+                    continue
+                lo = self._axis_lo[r["axis"]]
+                hi = self._axis_hi[r["axis"]]
+                center = centers.get(r["axis"], (lo + hi) / 2.0)
+                # Only trust extremes that bracket real travel on both sides
+                # of the center; otherwise fall back to the nominal -1..1.
+                if center - lo >= 0.2 and hi - center >= 0.2:
+                    spans[r["axis"]] = (round(lo, 4), round(hi, 4))
             try:
                 data = json.loads(sitlctl.HID_CONFIG.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 data = {}
             data = sitlctl.build_joystick_config(
                 data, self.device_name, detected, knob, swc, swb, mix=mix,
-                centers=centers)
+                centers=centers, spans=spans)
             return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 

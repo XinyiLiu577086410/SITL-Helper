@@ -132,6 +132,8 @@ class AxisMap:
     levels: int = 6                # multi: number of discrete positions
     values: List[int] = field(default_factory=list)  # multi: PWM values per position
     center: float = 0.0            # measured raw resting value (calibration)
+    lo: float = -1.0               # measured raw travel extremes (bipolar/unipolar);
+    hi: float = 1.0                # mapped to PWM_MIN/PWM_MAX per INAV convention
     name: str = ""                 # optional display label (dashboard)
 
 
@@ -268,7 +270,16 @@ def apply_expo(value: float, expo: float) -> float:
 
 
 def axis_to_pwm(raw: float, mapping: AxisMap) -> int:
-    if mapping.center:
+    if mapping.kind in ("bipolar", "unipolar"):
+        # Piecewise rescale over the measured travel: lo -> -1, center -> 0,
+        # hi -> +1, so the physical extremes land exactly on PWM_MIN/PWM_MAX.
+        lo, hi = mapping.lo, mapping.hi
+        if not lo < hi:
+            lo, hi = -1.0, 1.0
+        center = mapping.center if mapping.center else (lo + hi) / 2.0
+        span = (hi - center) if raw >= center else (center - lo)
+        raw = (raw - center) / max(0.05, span)
+    elif mapping.center:
         # Two-sided rescale around the measured resting point so the stick
         # center maps exactly to trim while the endpoints stay at PWM_MIN/MAX.
         span = (1.0 - mapping.center) if raw >= mapping.center else (1.0 + mapping.center)

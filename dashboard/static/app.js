@@ -1708,11 +1708,13 @@ function renderWizGimbals(st) {
   const pos = (key, invert, unipolar) => {
     const m = am[key];
     if (!m || typeof axes[m.axis] !== "number") return null;
-    // Same two-sided center rescale as the bridge's axis_to_pwm, so the
-    // wizard gimbals sit at true center once a stick's neutral is known.
-    const c = typeof m.center === "number" ? m.center : 0;
+    // Same piecewise lo/center/hi rescale as the bridge's axis_to_pwm, so
+    // the wizard gimbals track the full physical throw.
+    const lo = typeof m.lo === "number" ? m.lo : -1;
+    const hi = typeof m.hi === "number" ? m.hi : 1;
+    const c = (typeof m.center === "number" && m.center) ? m.center : (lo + hi) / 2;
     const raw = axes[m.axis];
-    const span = raw >= c ? 1 - c : 1 + c;
+    const span = raw >= c ? hi - c : c - lo;
     let v = (raw - c) / Math.max(0.05, span);
     v = Math.max(-1, Math.min(1, v));
     if (m.reverse) v = -v;
