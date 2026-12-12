@@ -19,7 +19,7 @@
 |---|---|
 | `sitlctl.py` / `sitlctl.cmd` | 主 CLI（~2700 行）。`hidctl.cmd` 是兼容壳，勿删 |
 | `scripts/hid2msp.py` | 桥本体：输入源三模式（auto/hid/keyboard）、通道合成、StateWriter。开设备走 `open_hid_device()`：SDL 失败自动回退 SM001 原生后端 |
-| `scripts/sm001_hid.py` | 富斯 SM001 特别适配：PhoenixRC 模式（VID_1781&PID_0898，厂商页 SDL 不可见，无 value/button caps，9 字节原始报告是唯一数据源）ctypes 直读。byte8 是 SWB/SWC **逐帧交错**（奇偶相位解复用+持帧确认抗丢帧）；专用后台线程阻塞 ReadFile（设备 90Hz > 桥 50Hz，轮询会丢帧导致两路身份互换）。**两路身份在每次打开句柄时是 50/50 硬币**（实测重启桥即翻面），配置无法固定——运行时对调走命令文件 `swap_2pos`（看板「SWB/SWC 对调」按钮，`request_swap()` 就地换 lane，不重启桥）。8 轴 + 4 合成按钮（A/B/SWA上/SWA下）。SWA 三档只有此模式可用；XTR/G3/APD 模式固件把 SWA 量化成 1bit |
+| `scripts/sm001_hid.py` | 富斯 SM001 特别适配：PhoenixRC 模式（VID_1781&PID_0898，厂商页 SDL 不可见，无 value/button caps，9 字节原始报告是唯一数据源）ctypes 直读。byte8 是 SWB/SWC **逐帧交错**（奇偶相位解复用+持帧确认抗丢帧）；专用后台线程阻塞 ReadFile（设备 90Hz > 桥 50Hz，轮询会丢帧导致两路身份互换）。**两路身份在每次打开句柄时是 50/50 硬币**（实测重启桥即翻面），配置无法固定——运行时对调走命令文件 `swap_2pos`（看板「SWB/SWC 对调」按钮，`request_swap()` 就地换 lane，不重启桥；实现是输出 lane 的 XOR 翻转，**不要**改成交换 `_streams`——两开关同电平时交换是 no-op，且值连续性自愈会把交换吞掉）。8 轴 + 4 合成按钮（A/B/SWA上/SWA下）。SWA 三档只有此模式可用；XTR/G3/APD 模式固件把 SWA 量化成 1bit |
 | `scripts/keyboard_input.py` | Win32 全局键盘捕获，组合键、前台窗口限制；`ExtraKeys`=附加命名绑定（键盘键→空闲通道，手柄飞行时也生效） |
 | `scripts/logpump.py` | 进程托管泵：时间戳日志、退出码、pidfile（内部组件） |
 | `dashboard/server.py` + `static/` | 看板。API 全部以 `/api/` 开头；无框架无依赖 |

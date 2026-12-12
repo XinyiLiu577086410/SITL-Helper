@@ -194,6 +194,10 @@ class SM001Phoenix:
         self._buttons = [0, 0, 0, 0]
         # Set by request_swap() (any thread), applied by the poll thread.
         self._swap_pending = False
+        # Lane identity flip: output lanes read streams through this XOR, so
+        # the demux's parity bookkeeping stays untouched and cannot "correct"
+        # the swap away (value continuity always re-derives physical parity).
+        self._lane_flip = False
         self._queue: deque[bytes] = deque()
         self._lock = threading.Lock()
         self._stop = False
@@ -267,14 +271,21 @@ class SM001Phoenix:
             advance = corrected
         self._phase = advance
         swa = _snap(raw[5], SWA_LEVELS)
+        lane0, lane1 = self._lanes()
         self._axes = [_norm(v) for v in raw[:5]] + [_norm(swa)]
-        self._axes += [_norm(self._streams[0]), _norm(self._streams[1])]
+        self._axes += [_norm(lane0), _norm(lane1)]
         self._buttons = [
-            1 if self._streams[0] > 128 else 0,
-            1 if self._streams[1] > 128 else 0,
+            1 if lane0 > 128 else 0,
+            1 if lane1 > 128 else 0,
             1 if swa < 64 else 0,
             1 if swa > 192 else 0,
         ]
+
+    def _lanes(self) -> tuple[int, int]:
+        """Stream values as (lane0, lane1), honoring the requested swap."""
+        if self._lane_flip:
+            return self._streams[1], self._streams[0]
+        return self._streams[0], self._streams[1]
 
     def request_swap(self) -> None:
         """Ask the poll thread to swap the two 2-pos lane identities.
@@ -287,14 +298,15 @@ class SM001Phoenix:
             self._swap_pending = True
 
     def _apply_swap(self) -> None:
-        self._streams = [self._streams[1], self._streams[0]]
-        self._held = None
-        # Refresh the derived outputs now; waiting for the next frame would
-        # leave the old (wrong) identities visible for one poll cycle.
-        self._axes[6] = _norm(self._streams[0])
-        self._axes[7] = _norm(self._streams[1])
-        self._buttons[0] = 1 if self._streams[0] > 128 else 0
-        self._buttons[1] = 1 if self._streams[1] > 128 else 0
+        # Flip which stream feeds which output lane.  The streams and frame
+        # parity keep matching physical reality; swapping _streams instead
+        # would be reverted two frames later by the value-continuity fixup.
+        self._lane_flip = not self._lane_flip
+        lane0, lane1 = self._lanes()
+        self._axes[6] = _norm(lane0)
+        self._axes[7] = _norm(lane1)
+        self._buttons[0] = 1 if lane0 > 128 else 0
+        self._buttons[1] = 1 if lane1 > 128 else 0
 
     def poll(self) -> Tuple[List[float], List[int]]:
         # Consume every queued frame in arrival order (the demultiplexer
