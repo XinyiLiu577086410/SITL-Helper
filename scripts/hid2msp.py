@@ -794,7 +794,17 @@ def run(cfg: Config, test: bool, once: bool, verbose: bool,
         print(f"input mode: {old} -> {mode}; active source: {active}", flush=True)
         publish(last_channels, active != "none (RC paused)", force=True)
 
+    # Seed the dedup with any token already sitting in the command file:
+    # a swap request written before the bridge started (or before a restart)
+    # is stale and must not fire again on the first poll.
     last_swap_token: Optional[str] = None
+    if cmd_path is not None:
+        try:
+            stale = json.loads(cmd_path.read_text(encoding="utf-8"))
+            if isinstance(stale, dict) and stale.get("swap_2pos"):
+                last_swap_token = str(stale["swap_2pos"])
+        except (OSError, ValueError):
+            pass
 
     def poll_command_file() -> None:
         """Read runtime requests (input mode, lane swap) from the command file."""
