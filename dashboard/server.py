@@ -265,13 +265,37 @@ def ch8_source(cfg: dict) -> dict | None:
     for item in cfg.get("combine", []):
         if int(item.get("channel", 0)) != 8:
             continue
-        if item.get("a_axis") is not None and item.get("b_button") is not None:
+        a_axis = item.get("a_axis")
+        a_reverse = bool(item.get("a_reverse", False))
+        b_button = item.get("b_button")
+        b_inverted = bool(item.get("b_inverted", False))
+        if a_axis is None and item.get("a") is not None:
+            # Legacy profiles: a/b reference intermediate channels carrying
+            # the mix legs; resolve them back to the raw axis/button.
+            leg = next(
+                (x for x in cfg.get("axes", [])
+                 if int(x.get("channel", 0)) == int(item["a"])),
+                None,
+            )
+            if leg is not None:
+                a_axis = leg.get("axis")
+                a_reverse = bool(leg.get("reverse", False))
+        if b_button is None and item.get("b") is not None:
+            leg = next(
+                (x for x in cfg.get("buttons", [])
+                 if int(x.get("channel", 0)) == int(item["b"])),
+                None,
+            )
+            if leg is not None:
+                b_button = leg.get("button")
+                b_inverted = int(leg.get("low", 1000)) > int(leg.get("high", 2000))
+        if a_axis is not None and b_button is not None:
             return {
                 "kind": "mix",
-                "swa_axis": item.get("a_axis"),
-                "swa_reverse": bool(item.get("a_reverse", False)),
-                "mix_button": item.get("b_button"),
-                "mix_inverted": bool(item.get("b_inverted", False)),
+                "swa_axis": a_axis,
+                "swa_reverse": a_reverse,
+                "mix_button": b_button,
+                "mix_inverted": b_inverted,
                 "a_levels": int(item.get("a_levels", 3)),
                 "b_levels": int(item.get("b_levels", 2)),
                 "values": item.get("values") or default_values,
