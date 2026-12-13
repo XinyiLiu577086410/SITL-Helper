@@ -661,7 +661,7 @@ $("#config-check").addEventListener("click", () =>
 
 let serverStopped = false;
 $("#server-shutdown").addEventListener("click", async () => {
-  if (!confirm("停止看板后台服务？\n\n本页面会随之断开（SITL 与手柄桥不受影响）。下次双击桌面「SITL Helper 看板」快捷方式会重新拉起。")) return;
+  if (!confirm("停止控制台后台服务？\n\n本页面会随之断开；SITL 与手柄桥不受影响，下次打开控制台会自动识别并继续托管它们。\n\n重新打开：双击桌面「SITL Helper 看板」快捷方式。")) return;
   try {
     await api("/api/server", {
       method: "POST",
@@ -672,7 +672,7 @@ $("#server-shutdown").addEventListener("click", async () => {
     // the server may die before the response arrives; that is fine
   }
   serverStopped = true;
-  settingsOut("✔ 看板服务已停止，可以直接关闭本页。\nSITL 与手柄桥仍在运行；下次双击桌面「SITL Helper 看板」快捷方式会重新拉起看板。");
+  settingsOut("✔ 控制台服务已停止，可以直接关闭本页。\nSITL 与手柄桥仍在运行，下次打开控制台会自动识别并继续托管它们。\n重新打开：双击桌面「SITL Helper 看板」快捷方式。");
 });
 
 $("#config-load").addEventListener("click", async () => {

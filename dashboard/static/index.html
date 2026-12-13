@@ -312,14 +312,14 @@
     </div>
   </section>
 
-  <!-- ===================== 看板服务 ===================== -->
+  <!-- ===================== 控制台服务 ===================== -->
   <section class="card server-card">
     <div class="server-card-row">
       <div>
-        <h2>看板服务</h2>
-        <p class="hint">停止看板后台进程后本页面随之断开（SITL 与手柄桥不受影响）。下次双击桌面「SITL Helper 看板」快捷方式会重新拉起。</p>
+        <h2>控制台服务</h2>
+        <p class="hint">手动停止控制台后台进程后本页面随之断开；SITL 与手柄桥不受影响，下次打开控制台会自动识别并继续托管仍在运行的组件。重新打开：双击桌面「SITL Helper 看板」快捷方式。</p>
       </div>
-      <button class="btn btn-danger" id="server-shutdown">停止看板后台服务</button>
+      <button class="btn btn-danger" id="server-shutdown">停止控制台</button>
     </div>
   </section>
 </main>
