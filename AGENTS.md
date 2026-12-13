@@ -47,7 +47,7 @@ sitlctl.cmd kill-strays                              REM 杀掉未托管的 inav
 
 ## 5. 关键约束（血泪史，必读）
 
-1. **永不向 SITL 的 TCP 端口（5760-5763）发起探测性连接**。Cygwin 版 SITL 向已断开的 socket 写入会吃 SIGPIPE 直接死（上游 master 至今未修）。端口状态一律 `netstat -ano` 解析；等端口就绪只能用这种方式轮询。
+1. **永不向 SITL 的 TCP 端口（5760-5763）发起探测性连接**。Cygwin 版 SITL 向已断开的 socket 写入会吃 SIGPIPE 直接死（上游 master 至今未修；2026-12-13 复发过一次，诱因是 X-Plane/HITL 侧连上 5761 后进程秒死）。端口状态一律 `netstat -ano` 解析（`listening_ports()`）；等端口就绪只能用这种方式轮询（`wait_ports` 就是 netstat 实现）。connect 探测函数 `port_open` 已于 2026-12-13 从代码库删除，新增代码不得再引入（合法的例外只有真实协议会话：CLI 会话、`cmd_capture` 的临时独立实例）。
 2. **退出码解读**（`logs/sitl.log`，Cygwin 编码 `信号<<8`）：`0x800`=SIGFPE（除零，2026-11 后未再现）、`0xD00`=SIGPIPE（2026-12-10 修掉探测后未再现）、`1`=正常停止/手动终止，**不是崩溃**。
 3. **所有子进程必须带 `CREATE_NO_WINDOW`**（hidctl/logpump/server 已全部落实）。服务器后台运行时没有控制台，漏一个用户桌面就会弹 shell 窗口。
 4. **桥→看板快路径是命名共享内存**（`SITLHelperBridgeState`，seqlock，桥每帧写）；`run/channels.json` 降为 5Hz 兜底/调试。命令 `run/input-mode.json`（看板写，桥 0.5s 轮询）：`{"input": ...}` 热切换输入源，`{"swap_2pos": "<时间戳令牌>"}` SM001 两档开关车道对调（令牌去重，每条命令只生效一次；桥启动时把文件里已有令牌视为已消费，不重放启动前的过期请求）。改映射配置才需要重启桥。桥和看板之间不走 socket（桥是飞行关键单线程进程，不引入网络面）。

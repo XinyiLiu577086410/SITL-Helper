@@ -377,18 +377,14 @@ def component_running(component: str) -> tuple[bool, int | None]:
     return False, None
 
 
-def port_open(port: int, host: str = "127.0.0.1", timeout: float = 0.2) -> bool:
-    try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except OSError:
-        return False
-
-
 def wait_ports(ports: tuple[int, ...], timeout: float, pid: int | None = None) -> bool:
+    # Connect-free: netstat only. A Cygwin SITL dies of SIGPIPE when it
+    # writes to a socket whose peer went away, so real TCP connects are
+    # never used to probe or wait for its ports.
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if all(port_open(port) for port in ports):
+        listening = listening_ports()
+        if all(port in listening for port in ports):
             return True
         if pid is not None and not pid_exists(pid):
             return False
@@ -446,7 +442,9 @@ def port_has_established(port: int) -> bool:
 def listening_ports(pid: int | None = None) -> set[int]:
     """Ports in LISTENING state, optionally restricted to one owner pid.
 
-    This is connect-free, unlike port_open: safe to poll while SITL is armed.
+    Connect-free (netstat only): safe to poll while SITL is armed. All
+    port checks in this file go through here — never open real TCP
+    connections to SITL ports (SIGPIPE kills the Cygwin binary).
     """
     rows = netstat_rows() or []
     ports: set[int] = set()
@@ -755,7 +753,8 @@ def start_sitl(wait: bool = True) -> int:
         )
         return 1
 
-    busy = [port for port in PORTS if port_open(port)]
+    listening = listening_ports()
+    busy = [port for port in PORTS if port in listening]
     if busy:
         err(
             "SITL ports already in use: "
@@ -800,7 +799,7 @@ def start_bridge(wait: bool = True, input_source: str | None = None) -> int:
     sitl_running, _ = component_running("sitl")
     if not sitl_running:
         err("warning: SITL is not running; bridge will keep retrying 127.0.0.1:5762")
-    elif not port_open(5762):
+    elif 5762 not in listening_ports():
         err(
             "warning: 5762 is closed; SITL UART3 is not MSP yet. "
             "Load config\\INAV_SITL_MINIMAL_NODEFAULTS.txt in Configurator and save."
@@ -1756,7 +1755,7 @@ def cmd_config_load(file: str | None, port: int, save: bool) -> int:
     if not path.is_file():
         err(f"CLI file not found: {path}")
         return 1
-    if not port_open(port):
+    if port not in listening_ports():
         err(f"SITL is not listening on 127.0.0.1:{port}; run 'sitlctl.cmd start sitl' first")
         return 1
 
@@ -1780,11 +1779,11 @@ def cmd_config_load(file: str | None, port: int, save: bool) -> int:
 
     if save:
         deadline = time.monotonic() + 20.0
-        while time.monotonic() < deadline and port_open(port):
+        while time.monotonic() < deadline and port in listening_ports():
             time.sleep(0.2)
-        while time.monotonic() < deadline and not port_open(port):
+        while time.monotonic() < deadline and port not in listening_ports():
             time.sleep(0.2)
-        if port_open(port):
+        if port in listening_ports():
             print("SITL rebooted and is listening again")
             return 0
         err("SITL did not come back after save; check logs\\sitl.log")
@@ -2382,8 +2381,9 @@ def cmd_capture(seconds: float) -> int:
     if component_running("sitl")[0] or component_running("bridge")[0]:
         err("stop the running stack first: .\\sitlctl.cmd stop")
         return 1
+    listening = listening_ports()
     for port in (5761, 5860, 5861, 5862, 5863):
-        if port_open(port):
+        if port in listening:
             err(f"port {port} is already in use; stop the old SITL/bridge first")
             return 1
 
@@ -2539,6 +2539,7 @@ def cmd_doctor() -> int:
             )
         )
 
+    errors: list[str] = []
     if not HID_CONFIG.is_file():
         checks.append(("HID config", False, "missing; run setup joystick / keyboard"))
     else:
@@ -2556,8 +2557,9 @@ def cmd_doctor() -> int:
         )
     )
 
+    listening = listening_ports()
     for port in PORTS:
-        checks.append((f"port {port}", True, "open" if port_open(port) else "closed (ok if stopped)"))
+        checks.append((f"port {port}", True, "open" if port in listening else "closed (ok if stopped)"))
 
     failed = False
     for name, ok, detail in checks:
