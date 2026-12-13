@@ -264,13 +264,6 @@
           </div>
         </div>
         <div class="settings-box">
-          <h3>看板服务</h3>
-          <p class="hint">停止看板后台进程，本页面会随之断开（SITL 与手柄桥不受影响）。下次双击桌面「SITL Helper 看板」快捷方式会重新拉起。</p>
-          <div class="settings-row">
-            <button class="btn btn-sm btn-danger" id="server-shutdown">停止看板后台服务</button>
-          </div>
-        </div>
-        <div class="settings-box">
           <h3>EEPROM 备份 / 恢复</h3>
           <p class="hint">备份当前 plane.bin 快照；恢复会停止组件、覆盖 eeprom 并重新启动（危险操作）。</p>
           <div class="settings-row">
@@ -316,6 +309,17 @@
         <thead><tr><th>时间</th><th>大小</th><th>文件</th></tr></thead>
         <tbody></tbody>
       </table>
+    </div>
+  </section>
+
+  <!-- ===================== 看板服务 ===================== -->
+  <section class="card server-card">
+    <div class="server-card-row">
+      <div>
+        <h2>看板服务</h2>
+        <p class="hint">停止看板后台进程后本页面随之断开（SITL 与手柄桥不受影响）。下次双击桌面「SITL Helper 看板」快捷方式会重新拉起。</p>
+      </div>
+      <button class="btn btn-danger" id="server-shutdown">停止看板后台服务</button>
     </div>
   </section>
 </main>
